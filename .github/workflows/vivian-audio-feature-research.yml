@@ -1,0 +1,25 @@
+name: MiniTools audio controlled feature research
+on:
+  push:
+    branches: [experiment/linux-host-audio]
+    paths: ['.github/workflows/vivian-audio-feature-research.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vivian-linux-host-audio
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked MiniTools FFT dependency
+        run: npm ci --prefix test --ignore-scripts
+      - name: Run controlled synthetic cases against unchanged audio.ts
+        run: python3 scripts/audio_feature_research.py

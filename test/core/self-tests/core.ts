@@ -17,7 +17,7 @@ export async function core(check:Check, root:string){
   const work=mkdtempSync(join(tmpdir(),'minitools-core-'));
   try {
     await check('CLI/config isolation, defaults and invalid inputs',()=>{
-      mkdirSync(join(work,'core'));for(const file of ['run.ts','core/config.ts','core/version.ts','core/session.ts','core/commands.ts','core/tests.ts','core/session-lock.ts','core/host-audio.ts','package.json'])cpSync(join(root,file),join(work,file));
+      mkdirSync(join(work,'core'));for(const file of ['run.ts','core/config.ts','core/version.ts','core/session.ts','core/commands.ts','core/tests.ts','core/session-lock.ts','core/host-audio.ts','core/linux-host-audio.mjs','core/linux-audio-resources.mjs','package.json'])cpSync(join(root,file),join(work,file));
       const cli=(...args:string[])=>spawnSync(process.execPath,[...process.execArgv,join(work,'run.ts'),...args],{cwd:work,encoding:'utf8',timeout:config.timeouts.selfTestCLI*1000,env:{...process.env,MINITOOLS_AVD:'',MINITOOLS_IOS:'',MINITOOLS_GRADLE:''}});
       const set=(x:unknown)=>writeFileSync(join(work,'test.config.json'),JSON.stringify(x));
       set({});assert.equal(cli('ver').stdout.trim(),`MiniTools ${VERSION}`);assert.equal(cli('config','check').status,0);assert.deepEqual(JSON.parse(cli('config').stdout),defaults);

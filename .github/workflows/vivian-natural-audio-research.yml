@@ -1,0 +1,25 @@
+name: MiniTools natural audio feature research R2
+on:
+  push:
+    branches: [experiment/linux-host-audio]
+    paths: ['.github/workflows/vivian-natural-audio-research.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vivian-linux-host-audio
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked MiniTools FFT dependency
+        run: npm ci --prefix test --ignore-scripts
+      - name: Verify fixture hashes and characterize unchanged analyzer
+        run: python3 scripts/natural_audio_research.py

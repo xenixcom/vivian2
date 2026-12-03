@@ -1,0 +1,22 @@
+name: Vivian L06-A ownership record offline
+on:
+  push:
+    branches: [experiment/linux-host-audio]
+    paths: ['.github/workflows/vivian-linux-owner-record.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vivian-linux-host-audio
+  cancel-in-progress: false
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node test/core/experimental/linux-owner-record-test.mjs

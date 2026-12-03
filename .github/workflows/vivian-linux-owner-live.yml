@@ -1,0 +1,31 @@
+name: Vivian L06-A2b real PulseAudio identity schema correction
+on:
+  push:
+    branches: [experiment/linux-host-audio]
+    paths: ['.github/workflows/vivian-linux-owner-live.yml']
+permissions:
+  contents: read
+concurrency:
+  group: vivian-linux-host-audio
+  cancel-in-progress: false
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare isolated local PulseAudio
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils adb
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+      - name: Verify record regression and real resource identity under OS lock
+        run: |
+          node test/core/experimental/linux-owner-record-test.mjs
+          flock -n "$RUNNER_TEMP/vivian-live-test.lock" node test/core/experimental/linux-live-audio-test.mjs

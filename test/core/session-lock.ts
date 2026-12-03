@@ -21,7 +21,7 @@ export async function withSessionLock<T>(fn:()=>Promise<T>|T,file=path):Promise<
   const fd=delegated?3:openSync(file,constants.O_RDWR|constants.O_CREAT|constants.O_NOFOLLOW,0o600);
   try{
     verify(fd,file);
-    const argv=process.platform==='darwin'?[tool('xcrun'),'swift',helper]:['swift',helper];
+    const argv=process.platform==='darwin'?[tool('xcrun'),'swift',helper]:process.platform==='linux'?['flock','-n','-E','73','3']:['swift',helper];
     const result=spawnSync(argv[0],argv.slice(1),{stdio:['ignore','pipe','pipe',fd],timeout:config.timeouts.sessionLock*1000,encoding:'utf8'});
     if(result.status===73)throw Error('Another MiniTools session is active (shared host audio lock)');
     if(result.status!==0)throw Error(`Cannot acquire session lock: ${result.error??result.stderr??result.status}`);

@@ -9,6 +9,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { resolve, type Context } from './commands.ts';
 import { lockDelegation } from './session-lock.ts';
 import { HostAudioTransaction } from './host-audio.ts';
+import { createLinuxAudio } from './linux-host-audio.mjs';
+import { createLinuxAudioResources } from './linux-audio-resources.mjs';
 
 export type Options = {platform:string;fast:boolean;verbose:boolean;avd:string;ios:string;gradle:string;androidVolume:number};
 export let platform = 'both';
@@ -70,7 +72,14 @@ export function requireOK(r: Result) { if (r.code) throw new Exit(r.code); retur
 async function cmd(timeout: number, argv: string[]) { const r = await limit(timeout, argv); if (r.code) { say(`[FAIL] exit=${r.code}: ${argv.join(' ')}`); throw new Exit(r.code); } }
 const ctx: Context = {platform, APP: process.env.VIVIAN_TEST_TARGET === '1' ? 'io.labx.vivian' : 'io.labx.minitools.probe', AVD: process.env.MINITOOLS_AVD || 'Medium_Phone', id: '', emulator: '', gradle: '', appdata: ''};
 const route = (kind:string) => kind==='input'?config.audio.inputDevice:config.audio.outputDevice;
-const action = (name: string) => resolve(name, ctx);
+const action = (name: string) => {
+  const a=resolve(name,ctx);
+  if(process.platform==='linux'&&name==='audio.play'){
+    if(!linuxAudio)throw Error('Linux audio not prepared');
+    return {...a,argv:linuxAudio.playbackCommand('core/assets/tone.wav')};
+  }
+  return a;
+};
 export async function run(name: string) { const a = action(name); await cmd(a.seconds, a.argv); }
 export async function read_action(name: string, quiet = false) { const a = action(name); return limit(a.seconds, a.argv, true, quiet,undefined,name==='fixture.wav'); }
 async function host_load() { const r = await limit(config.timeouts.hostLoad, ['ps','-A','-o','%cpu=,comm='], true); let s=0,n=0; for (const line of text(r).split('\n')) { const fields=line.trim().split(/\s+/); if (/CoreSimulator|launchd_sim|installd|SpringBoard|simulatord/.test(fields[1] || '')) {s+=Number(fields[0]);n++;} } return `simulatorHostCPU=${s.toFixed(0)}% processes=${n}`; }
@@ -79,6 +88,19 @@ async function ios_install() { const a=action('app.install'); const start=second
 let reusedDevice=false;
 let original_in='',original_out='',owned=false,call_active=false;
 let hostAudio:HostAudioTransaction|undefined;
+let linuxAudio:ReturnType<typeof createLinuxAudio>|undefined;
+let linuxResources:ReturnType<typeof createLinuxAudioResources>|undefined;
+let linuxEnv:Record<string,string>|undefined;
+let linuxRoutes:string[]|undefined;
+let linuxExperimentRoutes:string[]|undefined;
+let linuxShutdownConfirmed=true;
+async function pulseRun(argv:string[]){
+  // Use the existing tracked, bounded executor, including cleanup mode.
+  const r=await limit(15,argv,true,true);
+  if(r.code)throw Error('PulseAudio command failed: '+argv.join(' ')+' exit='+r.code+' '+r.err?.toString());
+  return r.out.toString();
+}
+const readLinuxRoutes=async()=>[await pulseRun(['pactl','get-default-source']),await pulseRun(['pactl','get-default-sink'])];
 let testWarning=false;
 export function warn(s:string){testWarning=true;say(`[PASS+WARNING] ${s}`);}
 export function notTested(s:string){testWarning=true;say(`[NOT_TESTED] ${s}`);}
@@ -100,11 +122,36 @@ export async function cleanup(status: number) {
     if(retain){say(`[FAST] retained ${platform} ${ctx.id}`);}
     else if(platform==='android'&&!ctx.id){
       if(emulator_pid && emulator_pid.exitCode===null && emulator_pid.signalCode===null)cleanupError('Shutdown not attempted: emulator ID unknown; no forced termination');
-    }else{try{await gracefulShutdown({platform:platform as Device['platform'],id:ctx.id,name:ownerRecord?.name || (platform==='android'?ctx.AVD:options.ios),state:''},platform==='android'?emulator_pid:undefined);if(ownerRecord)forget(ownerRecord);}catch(e){cleanupError(`${String(e)}; no forced termination`);}}
+    }else{try{await gracefulShutdown({platform:platform as Device['platform'],id:ctx.id,name:ownerRecord?.name || (platform==='android'?ctx.AVD:options.ios),state:''},platform==='android'?emulator_pid:undefined);linuxShutdownConfirmed=true;if(ownerRecord)forget(ownerRecord);}catch(e){cleanupError(`${String(e)}; no forced termination`);}}
   }
   try{stopEmulatorLog();}catch(e){cleanupError(String(e));}
   // Restore the exact device controls captured before any writes, before restoring routes.
   try{await hostAudio?.restore();}catch(e){cleanupError(`Host audio controls: ${String(e)}`);}
+  if(linuxResources){
+    try{await linuxAudio?.restore();}catch(e){cleanupError('Linux audio controls: '+String(e));}
+    try{
+      if(!linuxShutdownConfirmed)throw Error('Emulator shutdown unconfirmed; preserving Linux audio resources');
+      if(linuxExperimentRoutes){
+        const current=(await readLinuxRoutes()).map(x=>x.trim());
+        const original=linuxRoutes?.map(x=>x.trim());
+        const allowed=[new Set([linuxExperimentRoutes[0],original?.[0]]),new Set([linuxExperimentRoutes[1],original?.[1],linuxExperimentRoutes[0].slice(0,-8)])];
+        if(current.some((x,i)=>!allowed[i].has(x)))throw Error('S3 external default route changed; refusing overwrite or disposal');
+        // auto_null may have disappeared; restore surviving original devices before disposal.
+        const kinds=['source','sink'];
+        for(let i=0;i<2;i++){
+          if(!original?.[i]||current[i]===original[i])continue;
+          const devices=JSON.parse(await pulseRun(['pactl','--format=json','list',kinds[i]+'s']));
+          if(devices.some((d:{name:string})=>d.name===original[i])){
+            await pulseRun(['pactl','set-default-'+kinds[i],original[i]]);
+            if((await pulseRun(['pactl','get-default-'+kinds[i]])).trim()!==original[i])throw Error('S3 original route readback mismatch');
+          }
+        }
+      }
+      await linuxResources.dispose({emulatorStopped:true});
+      if(linuxRoutes&&JSON.stringify(await readLinuxRoutes())!==JSON.stringify(linuxRoutes))throw Error('Linux default route restore mismatch');
+      say('[HOST_AUDIO] Linux resources released and routes verified');
+    }catch(e){cleanupError(String(e));}
+  }
   for(const [kind,original] of [['output',original_out],['input',original_in]]){
     if(!original)continue;
     try{
@@ -151,6 +198,14 @@ async function standardizeAndroidVolume(){
 
 // Observations only. Unsupported/failed diagnostic readbacks do not change test verdicts.
 async function audioDiagnostics(){
+  if(process.platform==='linux'){
+    log('[AUDIO_DIAGNOSTICS] Linux '+JSON.stringify(await linuxAudio?.probe())+'\n');
+    for(const name of ['diagnostics.mediaVolume','diagnostics.audioState']){
+      const r=await read_action(name,true);log('[AUDIO_DIAGNOSTICS] '+name+' exit='+r.code+'\n');
+    }
+    log('[AUDIO_DIAGNOSTICS] playback argv='+JSON.stringify(action('audio.play').argv)+'\n');
+    return;
+  }
   if(platform==='ios'){log(`[AUDIO_VOLUME] iOS output informational only (read-only): requested=${config.audio.volume.ios}\n`);notTested('iOS output volume enforcement: not supported; diagnostic readback only');}
   log('[AUDIO_DIAGNOSTICS] current settings, not factory defaults; Android media volume standardized separately; iOS output read-only; host controls verified separately\n');
   log(`[AUDIO_DIAGNOSTICS] original input=${original_in} output=${original_out}; requested input=${route('input')} output=${route('output')}\n`);
@@ -167,30 +222,66 @@ async function audioDiagnostics(){
 }
 
 export async function prepareSession(){
-  if(process.platform!=='darwin')fail('Requires macOS');
-  if(!which('SwitchAudioSource'))fail('Install switchaudio-osx');
+  const linux=process.platform==='linux';
+  if(!linux&&process.platform!=='darwin')fail('Unsupported host');
+  if(linux&&(platform!=='android'||options.fast))fail('Linux supports only single Android sessions without --fast');
+  if(!linux&&!which('SwitchAudioSource'))fail('Install switchaudio-osx');
   if(!which('node'))fail('Node.js required');if(!fs.existsSync('core/assets/tone.wav'))fail('Missing core/assets/tone.wav');
+  if(linux){
+    if(!which('pactl')||!which('paplay'))fail('PulseAudio tools missing');
+    if([config.audio.volume.hostInput,config.audio.volume.hostOutput,config.audio.volume.playback].some(v=>v!==1))fail('Linux currently requires unity host and playback volumes');
+    if(!which('adb'))fail('adb missing');
+    const live=await inventory('android');
+    if(live.length)fail('Linux requires no existing emulator');
+    linuxRoutes=await readLinuxRoutes();
+    linuxResources=createLinuxAudioResources(pulseRun,randomUUID().replace(/-/g,''));
+    const resources=await linuxResources.create();
+    linuxEnv=resources.environment;
+    // S3 experiment only: select explicit defaults on disposable CI host.
+    if(process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1'){
+      if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Linux')fail('S3 route experiment requires Linux CI');
+      linuxExperimentRoutes=[resources.input,resources.output];
+      await pulseRun(['pactl','set-default-source',resources.input]);
+      await pulseRun(['pactl','set-default-sink',resources.output]);
+      const actual=(await readLinuxRoutes()).map(x=>x.trim());
+      if(JSON.stringify(actual)!==JSON.stringify(linuxExperimentRoutes))fail('S3 default route readback mismatch');
+      log('[S3] explicit default routes verified\n');
+    }
+    linuxAudio=createLinuxAudio(pulseRun,resources);
+    if(config.audio.hostVolumePolicy==='observe')notTested('Linux host volume enforcement disabled by observe policy');
+    else await linuxAudio.apply();
+    log('[HOST_AUDIO] Linux '+JSON.stringify(await linuxAudio.probe())+'\n');
+  }else{
   original_in=text(requireOK(await limit(config.timeouts.audioRouteQuery,['SwitchAudioSource','-c','-t','input'],true))); original_out=text(requireOK(await limit(config.timeouts.audioRouteQuery,['SwitchAudioSource','-c','-t','output'],true)));
   await cmd(config.timeouts.audioRoute,['SwitchAudioSource','-t','input','-s',route('input')]);await cmd(config.timeouts.audioRoute,['SwitchAudioSource','-t','output','-s',route('output')]);
   for(const kind of ['input','output'])if(text(requireOK(await limit(config.timeouts.audioRouteQuery,['SwitchAudioSource','-c','-t',kind],true,true)))!==route(kind))fail(`Host ${kind} route readback mismatch`);
   // Snapshot after route selection; never modify the pre-session device if it is not the target.
   hostAudio=new HostAudioTransaction(async(args)=>{const a=action('diagnostics.hostAudio');const r=await limit(a.seconds,[...a.argv,...args],true,true);if(r.code)throw Error(`CoreAudio ${args[0]} exit=${r.code}: ${r.err?.toString()||text(r)}`);return text(r);},say);
   await hostAudio.apply(config.audio.volume.hostInput,config.audio.volume.hostOutput,config.audio.hostVolumePolicy);
+  }
   if(platform==='android'){
     if(!which('adb'))fail('adb missing');
-    ctx.emulator=join(process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || `${process.env.HOME}/Library/Android/sdk`,'emulator/emulator');
+    ctx.emulator=join(process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || (linux?`${process.env.HOME}/Android/Sdk`:`${process.env.HOME}/Library/Android/sdk`),'emulator/emulator');
     if(config.tools.emulator!=='auto')ctx.emulator=which('emulator') || fail('Configured Android emulator missing');
     else if(!executable(ctx.emulator))ctx.emulator=which('emulator') || fail('Android emulator missing');
     const avds=await read_action('platform.avds');if(avds.code || !text(avds).split('\n').includes(ctx.AVD))fail(`AVD ${ctx.AVD} not found`);
     const devices=await read_action('platform.devices');
-    {const match=await reuseDevice('android',ctx.AVD);if(match){ctx.id=match.id;owned=true;ownerRecord=match;reusedDevice=true;startEmulatorLog(match.logFile,true);say(`[REUSE] reused android ${ctx.id}`);log(`[SHUTDOWN_GRACE] retained boot setting=${match.emulatorGraceSeconds??'unknown'}s configured=${config.android.emulatorWaitTimeBeforeKill}s (applies to new boots only)\n`);}}
+    if(!linux){const match=await reuseDevice('android',ctx.AVD);if(match){ctx.id=match.id;owned=true;ownerRecord=match;reusedDevice=true;startEmulatorLog(match.logFile,true);say(`[REUSE] reused android ${ctx.id}`);log(`[SHUTDOWN_GRACE] retained boot setting=${match.emulatorGraceSeconds??'unknown'}s configured=${config.android.emulatorWaitTimeBeforeKill}s (applies to new boots only)\n`);}}
     if(!ctx.id){
+      if(linux&&devices.code)fail('Cannot confirm Android device inventory');
       if(!devices.code && /^emulator-/m.test(text(devices)))fail('An emulator is already running; not taking ownership');
-      const a=action('platform.boot');trace(a.argv);log(`[SHUTDOWN_GRACE] ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=${config.android.emulatorWaitTimeBeforeKill}\n`);
+      let a=action('platform.boot');
+      // S5: isolate the successful Echo launch argument set on disposable Linux CI.
+      if(linux&&process.env.VIVIAN_EXPERIMENT_ECHO_BOOT==='1'){
+        if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Linux')fail('S5 requires Linux CI');
+        a={...a,argv:[a.argv[0],'-avd',ctx.AVD,...(process.env.VIVIAN_EXPERIMENT_NO_WINDOW==='1'?['-no-window']:[]),'-no-snapshot-load','-no-snapshot-save',...(process.env.VIVIAN_EXPERIMENT_AUTO_GPU==='1'?[]:['-gpu','swiftshader_indirect']),'-no-boot-anim','-allow-host-audio']};
+      }
+      trace(a.argv);log(`[SHUTDOWN_GRACE] ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=${config.android.emulatorWaitTimeBeforeKill}\n`);
       const path=options.fast?`.minitools-runtime/emulator-${randomUUID()}.log`:'reports/android/emulator.log';
       fs.mkdirSync(dirname(path),{recursive:true});const fd=fs.openSync(path,'w');
       // Emulator is not subject to the command-matrix timeout in the original script.
-      emulator_pid=spawn(a.argv[0],a.argv.slice(1),{stdio:['ignore',fd,fd],detached:true,env:{...process.env,ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:String(config.android.emulatorWaitTimeBeforeKill)}});emulator_pid.on('error',e=>log(e.message+'\n'));fs.closeSync(fd);owned=true;startEmulatorLog(path,false);
+      if(linux)linuxShutdownConfirmed=false;
+      emulator_pid=spawn(a.argv[0],a.argv.slice(1),{stdio:['ignore',fd,fd],detached:true,env:{...process.env,...linuxEnv,ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:String(config.android.emulatorWaitTimeBeforeKill)}});emulator_pid.on('error',e=>log(e.message+'\n'));fs.closeSync(fd);owned=true;startEmulatorLog(path,false);
       for(let i=0;i<config.polling.androidDiscovery.maxAttempts;i++){const r=requireOK(await read_action('platform.devices'));const candidate=text(r).match(/^emulator-[0-9]+[\t ]+device/m)?.[0].split(/\s+/)[0];if(candidate){ctx.id=candidate;if(text(await read_action('platform.name',true)).split('\n')[0].replace(/\r/g,'')===ctx.AVD)break;ctx.id='';}await sleep(config.polling.androidDiscovery.intervalMs);}
       if(ctx.id)await registerOwner('android',ctx.AVD,path);
     }

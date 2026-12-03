@@ -1,0 +1,67 @@
+name: Vivian L03b Offline Integration Regression
+on:
+  push:
+    branches: [experiment/linux-host-audio]
+    paths: ['.github/workflows/vivian-linux-host-audio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vivian-linux-host-audio
+  cancel-in-progress: false
+jobs:
+  host-audio:
+    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/experiment/linux-host-audio' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test dependencies
+        run: npm ci --prefix test
+      - name: Existing MiniTools core regression
+        run: node test/run.ts self test core
+      - name: Linux CLI early rejection
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in ios both 'android --fast'; do
+            set +e
+            node test/run.ts $mode > /tmp/vivian-guard.log 2>&1
+            rc=$?
+            set -e
+            cat /tmp/vivian-guard.log
+            test "$rc" = 2
+            grep -F 'Linux supports only single Android sessions without --fast' /tmp/vivian-guard.log
+          done
+      - name: Offline adapter tests
+        run: |
+          set -euo pipefail
+          node test/core/self-tests/linux-host-audio.mjs
+          node test/core/self-tests/linux-audio-resources.mjs
+      - name: Linux session lock regression
+        run: node test/core/self-tests/linux-session-lock.mjs
+      - name: Prepare PulseAudio
+        id: pulse
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+          pactl --version
+      - name: Actual host audio transaction and three stereo loopbacks
+        timeout-minutes: 3
+        run: node test/core/linux-audio-integration.mjs
+      - name: Stop job-owned audio daemon
+        if: always()
+        run: |
+          if command -v pulseaudio >/dev/null 2>&1 && pulseaudio --check; then
+            pulseaudio --kill
+          else
+            echo 'No running PulseAudio daemon to stop'
+          fi
