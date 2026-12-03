@@ -10,9 +10,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   binding:
+    if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Verify private evidence destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -121,12 +128,6 @@ jobs:
           npm ci
           npm ci --prefix test
           python3 -m unittest discover -s scripts -p 'test_android_deployment_verdict.py' -v
-      - name: Verify private evidence destination
-        env:
-          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
-        run: |
-          test -n "$GH_TOKEN"
-          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
       - name: Build unchanged A01 test APK
         run: |
           printf '%s\n' '{"timeouts":{"commands":{"app.start":{"android":120}}}}' > test/test.config.local.json
