@@ -94,7 +94,7 @@ jobs:
           test ! -e test/test.config.local.json
           python3 - "$GITHUB_WORKSPACE/scripts/ios_stop_evidence_xcrun.py" <<'PY'
           import json, pathlib, sys
-          pathlib.Path("test/test.config.local.json").write_text(json.dumps({"tools":{"xcrun":sys.argv[1]}}))
+          pathlib.Path("test/test.config.local.json").write_text(json.dumps({"tools":{"xcrun":sys.argv[1]},"timeouts":{"commands":{"platform.ready":{"ios":420}}}}))
           PY
           set +e
           VIVIAN_IOS_STOP_EVIDENCE="$RUNNER_TEMP/ios-stop-evidence.jsonl" ./run test ios --test A-01 > "$RUNNER_TEMP/ios-cli.log" 2>&1
