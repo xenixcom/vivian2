@@ -8,14 +8,14 @@ export default defineConfig(({ command, mode }) => ({
   plugins: [
     vue(),
     legacy(),
-    ...(command === 'build' && mode === 'test'
+    ...(command === 'build' && (mode === 'test' || mode === 'deployment-test')
       ? [{
           name: 'vivian-test-entry',
           transformIndexHtml: {
             order: 'pre' as const,
             handler: () => [{
               tag: 'script',
-              attrs: { type: 'module', src: '/test/app/entry.ts' },
+              attrs: { type: 'module', src: mode === 'test' ? '/test/app/entry.ts' : '/test/app/deployment-entry.ts' },
               injectTo: 'body' as const,
             }],
           },

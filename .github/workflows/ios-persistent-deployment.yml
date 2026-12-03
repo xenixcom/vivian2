@@ -1,0 +1,156 @@
+name: iOS Persistent Deployment Experiment
+on:
+  push:
+    branches: [experiment/ios-persistent-deploy]
+    paths: ['.github/workflows/ios-persistent-deployment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vivian-ios-persistent
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify private diagnostic destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            test/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix test ci
+      - name: Create dedicated shutdown iPhone
+        run: |
+          xcodebuild -version
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          def listing(*args):
+              return json.loads(subprocess.check_output(['xcrun','simctl','list',*args,'-j'],timeout=180))
+          devices=listing('devices')['devices']
+          runtimes=listing('runtimes')['runtimes']
+          types=listing('devicetypes')['devicetypes']
+          name='VivianPersistent-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          if any(d['name']==name for group in devices.values() for d in group):
+              raise SystemExit('Dedicated simulator name already exists')
+          valid={r['identifier']:r for r in runtimes if r.get('isAvailable') and '.iOS-' in r['identifier']}
+          candidates=[]
+          for runtime, group in devices.items():
+              if runtime not in valid: continue
+              for d in group:
+                  if d['name'].startswith('iPhone') and d.get('isAvailable') and d['state']=='Shutdown':
+                      kind=d.get('deviceTypeIdentifier')
+                      if not kind:
+                          matches=[t['identifier'] for t in types if t['name']==d['name']]
+                          if len(matches)==1: kind=matches[0]
+                      if kind: candidates.append((runtime,kind))
+          if not candidates:
+              print('Available iOS runtimes:',len(valid),'device candidates:',len(candidates))
+              raise SystemExit('No compatible iPhone template')
+          runtime,kind=sorted(candidates,key=lambda item:tuple(map(int,re.findall(r'\d+',valid[item[0]]['version']))),reverse=True)[0]
+          uid=subprocess.check_output(['xcrun','simctl','create',name,kind,runtime],text=True,timeout=180).strip()
+          if not re.fullmatch(r'[0-9a-fA-F-]{36}',uid):
+              raise SystemExit('Invalid created simulator UDID')
+          entries=[d for group in listing('devices')['devices'].values() for d in group if d['name']==name]
+          if len(entries)!=1 or entries[0]['udid']!=uid or entries[0]['state']!='Shutdown':
+              raise SystemExit('Dedicated simulator readback mismatch')
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('MINITOOLS_IOS='+name+'\nVIVIAN_IOS_UDID='+uid+'\n')
+          print('Dedicated simulator created:',name,'runtime:',runtime,'type:',kind)
+          PY
+      - name: Provision host audio tools
+        run: |
+          brew install switchaudio-osx
+          brew install --cask blackhole-2ch
+          echo "Installed audio driver:"
+          ls -ld /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          echo "Audio devices before CoreAudio reload:"
+          SwitchAudioSource -a -t input
+          SwitchAudioSource -a -t output
+          if ! (SwitchAudioSource -a -t input | grep -Fxq 'BlackHole 2ch') || ! (SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'); then
+            echo "Reloading CoreAudio on disposable runner"
+            sudo launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          fi
+          for attempt in {1..12}; do
+            inputs="$(SwitchAudioSource -a -t input || true)"
+            outputs="$(SwitchAudioSource -a -t output || true)"
+            if grep -Fxq 'BlackHole 2ch' <<< "$inputs" && grep -Fxq 'BlackHole 2ch' <<< "$outputs"; then
+              echo "BlackHole input and output detected"
+              printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+              exit 0
+            fi
+            echo "CoreAudio device detection attempt $attempt/12"
+            sleep 5
+          done
+          printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+          echo "::error::BlackHole unavailable after CoreAudio reload; A-01 NOT_TESTED"
+          exit 1
+      - name: Configure hosted iOS readiness adapter and command allowances
+        run: |
+          test ! -e test/test.config.local.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          config={"tools":{"xcrun":str(Path("scripts/ios_ready_xcrun.py").resolve())},"timeouts":{"commands":{"devices.mark":{"ios":60},"devices.bootid":{"ios":60},"devices.list":{"ios":60},"app.build":{"ios":900},"platform.ready":{"ios":420}}}}
+          Path("test/test.config.local.json").write_text(json.dumps(config)+"\n")
+          PY
+          node --experimental-strip-types test/run.ts config check
+      - name: Read-only environment and offline helpers
+        run: |
+          node --experimental-strip-types test/run.ts self test env ios
+          python3 -m py_compile scripts/ios_persistent_deployment.py
+          python3 -m unittest discover -s scripts -p 'test_ios*.py' -v
+      - name: Prepare and retain owned simulator once
+        id: prepare
+        run: |
+          set +e
+          (cd test && node --experimental-strip-types ../scripts/ios_deployment_prepare.mts) > "$RUNNER_TEMP/deployment-prepare.log" 2>&1
+          status=$?
+          echo "$status" > "$RUNNER_TEMP/deployment-prepare.exit"
+          echo "[IOS_PREPARE] exit=$status"
+          exit "$status"
+      - name: Two real builds and replacements without reboot # PID parser regression
+        id: experiment
+        run: python3 scripts/ios_persistent_deployment.py deploy
+      - name: Shut down owned iOS simulator
+        id: cleanup
+        if: always() && steps.prepare.outcome != 'skipped'
+        run: python3 scripts/ios_persistent_deployment.py cleanup
+      - name: Preserve private diagnostic evidence
+        id: archive
+        if: always() && steps.prepare.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/ios-deployment.log" ]]; then
+            printf '\n--- iOS deployment and cleanup ---\n' >> "$RUNNER_TEMP/deployment-prepare.log"
+            cat "$RUNNER_TEMP/ios-deployment.log" >> "$RUNNER_TEMP/deployment-prepare.log"
+          fi
+          python3 scripts/android_deployment_prepare.py archive
+      - name: Separate outcomes
+        if: always()
+        run: |
+          echo "Prepare: ${{ steps.prepare.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployment: ${{ steps.experiment.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Cleanup: ${{ steps.cleanup.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Private archive: ${{ steps.archive.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "A-01: NOT_TESTED" >> "$GITHUB_STEP_SUMMARY"

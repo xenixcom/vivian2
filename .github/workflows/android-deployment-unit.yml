@@ -1,0 +1,36 @@
+name: Android Deployment Offline Tests
+on:
+  push:
+    branches: [experiment/android-persistent-deploy]
+    paths:
+      - 'test/app/deployment-entry.ts'
+      - 'vite.config.ts'
+      - 'scripts/android_deployment*.py'
+      - 'scripts/test_android_deployment*.py'
+      - '.github/workflows/android-deployment-unit.yml'
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx --no-install tsc -p test/tsconfig.app.json
+      - run: python3 -m unittest discover -s scripts -p 'test_android_deployment*.py' -v
+      - name: Compile isolated deployment mode
+        run: |
+          npm run build -- --mode deployment-test
+          grep -rl 'VIVIAN_DEPLOY_REV_A' dist/assets >/dev/null
+          ! grep -rl 'VIVIAN_A01_HARNESS_DIAG' dist/assets
+      - name: Check unchanged formal harness mode
+        run: |
+          npm run build -- --mode test
+          grep -rl 'VIVIAN_A01_HARNESS_DIAG' dist/assets >/dev/null
+          ! grep -rl 'VIVIAN_DEPLOY_REV_A' dist/assets
