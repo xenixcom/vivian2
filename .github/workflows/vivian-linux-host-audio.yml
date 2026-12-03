@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: retained PulseAudio resource attachment (8d469d77).
+# Regression checkpoint: Linux retained-session integration.
 on:
   push:
     branches: [experiment/linux-host-audio]
@@ -30,14 +30,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for mode in ios both 'android --fast'; do
+          for mode in ios both; do
             set +e
             node test/run.ts $mode > /tmp/vivian-guard.log 2>&1
             rc=$?
             set -e
             cat /tmp/vivian-guard.log
             test "$rc" = 2
-            grep -F 'Linux supports only single Android sessions without --fast' /tmp/vivian-guard.log
+            grep -F 'Linux supports only Android sessions' /tmp/vivian-guard.log
           done
       - name: Offline adapter tests
         run: |

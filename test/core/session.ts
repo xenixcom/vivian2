@@ -1,4 +1,5 @@
 import { config, tool } from './config.ts';
+import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import { dirname, delimiter, isAbsolute, join } from 'node:path';
@@ -87,6 +88,12 @@ let linuxEnv:Record<string,string>|undefined;
 let linuxRoutes:string[]|undefined;
 let linuxExperimentRoutes:string[]|undefined;
 let linuxShutdownConfirmed=true;
+let linuxResourceToken:string|undefined;
+let linuxServer:Pick<LinuxOwner,'hostBoot'|'server'>|undefined;
+let linuxLogFile:string|undefined;
+async function confirmLinuxServer(){
+  if(linuxServer){const {serverIdentity}=await import('./experimental/linux-live-audio-identity.mjs');assert.deepEqual(serverIdentity(),linuxServer,'Linux audio server changed');}
+}
 async function pulseRun(argv:string[]){
   // Use the existing tracked, bounded executor, including cleanup mode.
   const r=await limit(15,argv,true,true);
@@ -103,26 +110,34 @@ export async function cleanup(status: number) {
   say(`[TEST_RESULT] platform=${platform} status=${testStatus} exitCode=${status}`);
   let cleanupFailed=false;
   const cleanupError=(message:string)=>{cleanupFailed=true;say(`[FAIL] Cleanup: ${message}`);};
+  let linuxSafe=true,linuxRetained=false;
+  if(linuxServer)try{await confirmLinuxServer();if(ownerRecord?.linux)assert.deepEqual(await currentOwner(ownerRecord),ownerRecord,'Linux owner no longer verified');}catch(e){linuxSafe=false;cleanupError(String(e)+'; preserving unverified device/resources');}
   let callClean=true;
-  if(platform==='android' && call_active && ctx.id){try{callClean=(await read_action('telephony.cancel',true)).code===0;}catch{callClean=false;}if(!callClean)cleanupError('Cannot confirm call cancellation');}
-  if(owned){
+  if(linuxSafe && platform==='android' && call_active && ctx.id){try{callClean=(await read_action('telephony.cancel',true)).code===0;}catch{callClean=false;}if(!callClean)cleanupError('Cannot confirm call cancellation');}
+  if(owned&&linuxSafe){
     let retain=options.fast && !!ownerRecord && !interrupted && callClean;
     if(retain && testsStarted){
       try{const r=await read_action('fault.stop',true);if(r.code && platform==='android')retain=false;
         if(r.code && platform==='ios' && !/not running|no such process/i.test(r.err?.toString()||''))retain=false;
       }catch{retain=false;}
     }
+    if(retain&&linuxServer){
+      if(!testsStarted||!ownerRecord?.linux)retain=false;
+      else try{await confirmLinuxServer();await linuxAudio?.restore();await linuxResources?.retain();assert.deepEqual(await currentOwner(ownerRecord),ownerRecord,'Linux owner no longer verified');linuxRetained=true;}catch(e){retain=false;cleanupError(String(e));}
+    }
     if(retain){say(`[FAST] retained ${platform} ${ctx.id}`);}
     else if(platform==='android'&&!ctx.id){
       if(emulator_pid && emulator_pid.exitCode===null && emulator_pid.signalCode===null)cleanupError('Shutdown not attempted: emulator ID unknown; no forced termination');
-    }else{try{await gracefulShutdown({platform:platform as Device['platform'],id:ctx.id,name:ownerRecord?.name || (platform==='android'?ctx.AVD:options.ios),state:''},platform==='android'?emulator_pid:undefined);linuxShutdownConfirmed=true;if(ownerRecord)forget(ownerRecord);}catch(e){cleanupError(`${String(e)}; no forced termination`);}}
+    }else{try{if(ownerRecord?.linux)assert.deepEqual(await currentOwner(ownerRecord),ownerRecord,'Linux owner no longer verified');await gracefulShutdown({platform:platform as Device['platform'],id:ctx.id,name:ownerRecord?.name || (platform==='android'?ctx.AVD:options.ios),state:''},platform==='android'?emulator_pid:undefined);linuxShutdownConfirmed=true;if(ownerRecord&&!ownerRecord.linux)forget(ownerRecord);}catch(e){cleanupError(`${String(e)}; no forced termination`);}}
   }
   try{stopEmulatorLog();}catch(e){cleanupError(String(e));}
   // Restore the exact device controls captured before any writes, before restoring routes.
   try{await hostAudio?.restore();}catch(e){cleanupError(`Host audio controls: ${String(e)}`);}
-  if(linuxResources){
-    try{await linuxAudio?.restore();}catch(e){cleanupError('Linux audio controls: '+String(e));}
+  if(linuxResources&&linuxSafe&&!linuxRetained){
+    try{await confirmLinuxServer();}catch(e){linuxSafe=false;cleanupError(String(e));}
+    if(linuxSafe)try{await linuxAudio?.restore();}catch(e){cleanupError('Linux audio controls: '+String(e));}
     try{
+      if(!linuxSafe)throw Error('Linux audio identity unconfirmed; preserving resources');
       if(!linuxShutdownConfirmed)throw Error('Emulator shutdown unconfirmed; preserving Linux audio resources');
       if(linuxExperimentRoutes){
         const current=(await readLinuxRoutes()).map(x=>x.trim());
@@ -140,8 +155,10 @@ export async function cleanup(status: number) {
           }
         }
       }
+      await confirmLinuxServer();
       await linuxResources.dispose({emulatorStopped:true});
       if(linuxRoutes&&JSON.stringify(await readLinuxRoutes())!==JSON.stringify(linuxRoutes))throw Error('Linux default route restore mismatch');
+      if(ownerRecord?.linux)forget(ownerRecord);
       say('[HOST_AUDIO] Linux resources released and routes verified');
     }catch(e){cleanupError(String(e));}
   }
@@ -217,7 +234,7 @@ async function audioDiagnostics(){
 export async function prepareSession(){
   const linux=process.platform==='linux';
   if(!linux&&process.platform!=='darwin')fail('Unsupported host');
-  if(linux&&(platform!=='android'||options.fast))fail('Linux supports only single Android sessions without --fast');
+  if(linux&&platform!=='android')fail('Linux supports only Android sessions');
   if(!linux&&!which('SwitchAudioSource'))fail('Install switchaudio-osx');
   if(!which('node'))fail('Node.js required');if(!fs.existsSync('core/assets/tone.wav'))fail('Missing core/assets/tone.wav');
   if(linux){
@@ -225,13 +242,32 @@ export async function prepareSession(){
     if([config.audio.volume.hostInput,config.audio.volume.hostOutput,config.audio.volume.playback].some(v=>v!==1))fail('Linux currently requires unity host and playback volumes');
     if(!which('adb'))fail('adb missing');
     const live=await inventory('android');
-    if(live.length)fail('Linux requires no existing emulator');
-    linuxRoutes=await readLinuxRoutes();
-    linuxResources=createLinuxAudioResources(pulseRun,randomUUID().replace(/-/g,''));
-    const resources=await linuxResources.create();
+    let resources:Awaited<ReturnType<ReturnType<typeof createLinuxAudioResources>['create']>>;
+    if(live.length){
+      if(live.length!==1||live[0].name!==ctx.AVD||live[0].state!=='device')fail('Linux requires one verified toolkit-owned emulator');
+      if(process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1')fail('Default route experiment cannot reuse a retained emulator');
+      const record=await currentOwner(live[0]);
+      if(!record?.linux||!record.linuxRoutes)fail('Existing Linux emulator not owned by this toolkit; not taking ownership');
+      const saved=record.linux;
+      const manager=createLinuxAudioResources(pulseRun,saved.token);
+      resources=await manager.attach(saved.resources);
+      assert.deepEqual(await currentOwner(live[0]),record,'Linux owner changed during attachment');
+      linuxResources=manager;linuxResourceToken=saved.token;linuxServer={hostBoot:saved.hostBoot,server:saved.server};linuxRoutes=record.linuxRoutes;
+      ctx.id=record.id;ownerRecord=record;owned=true;reusedDevice=true;linuxShutdownConfirmed=false;
+      startEmulatorLog(record.logFile,true);say(`[REUSE] reused android ${ctx.id}`);
+    }else{
+      if(owners().some(o=>o.linux))fail('Retained Linux ownership record without live emulator; inspect before creating resources');
+      if(options.fast&&process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1')fail('Default route experiment does not support --fast');
+      if(options.fast){const {serverIdentity}=await import('./experimental/linux-live-audio-identity.mjs');linuxServer=serverIdentity();}
+      linuxRoutes=await readLinuxRoutes();
+      linuxResourceToken=randomUUID().replace(/-/g,'');
+      linuxResources=createLinuxAudioResources(pulseRun,linuxResourceToken);
+      resources=await linuxResources.create();
+    }
+    await confirmLinuxServer();
     linuxEnv=resources.environment;
     // S3 experiment only: select explicit defaults on disposable CI host.
-    if(process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1'){
+    if(!reusedDevice&&process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1'){
       if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Linux')fail('S3 route experiment requires Linux CI');
       linuxExperimentRoutes=[resources.input,resources.output];
       await pulseRun(['pactl','set-default-source',resources.input]);
@@ -272,17 +308,19 @@ export async function prepareSession(){
       }
       trace(a.argv);log(`[SHUTDOWN_GRACE] ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=${config.android.emulatorWaitTimeBeforeKill}\n`);
       const path=options.fast?`.minitools-runtime/emulator-${randomUUID()}.log`:'reports/android/emulator.log';
+      if(linux)linuxLogFile=path;
       fs.mkdirSync(dirname(path),{recursive:true});const fd=fs.openSync(path,'w');
       // Emulator is not subject to the command-matrix timeout in the original script.
       if(linux)linuxShutdownConfirmed=false;
       emulator_pid=spawn(a.argv[0],a.argv.slice(1),{stdio:['ignore',fd,fd],detached:true,env:{...process.env,...linuxEnv,ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:String(config.android.emulatorWaitTimeBeforeKill)}});emulator_pid.on('error',e=>log(e.message+'\n'));fs.closeSync(fd);owned=true;startEmulatorLog(path,false);
       for(let i=0;i<config.polling.androidDiscovery.maxAttempts;i++){const r=requireOK(await read_action('platform.devices'));const candidate=text(r).match(/^emulator-[0-9]+[\t ]+device/m)?.[0].split(/\s+/)[0];if(candidate){ctx.id=candidate;if(text(await read_action('platform.name',true)).split('\n')[0].replace(/\r/g,'')===ctx.AVD)break;ctx.id='';}await sleep(config.polling.androidDiscovery.intervalMs);}
-      if(ctx.id)await registerOwner('android',ctx.AVD,path);
+      if(ctx.id&&!(linux&&options.fast))await registerOwner('android',ctx.AVD,path);
     }
     if(!ctx.id)fail('Emulator did not connect (see emulator.log)');await run('platform.wait');
     for(let i=0;i<config.polling.androidReady.maxAttempts;i++){if(text(await read_action('platform.ready',true)).replace(/\r/g,'')==='1')break;await sleep(config.polling.androidReady.intervalMs);}
     if(text(await read_action('platform.ready')).replace(/\r/g,'')!=='1')fail('Android boot timeout');
     if(text(await read_action('platform.name')).split('\n')[0].replace(/\r/g,'')!==ctx.AVD)fail('Wrong emulator AVD');
+    if(linux&&options.fast&&!ownerRecord)await registerOwner('android',ctx.AVD,linuxLogFile);
     await run('platform.hostmic');await sleep(config.polling.androidHostMicSettleMs);pass(`Android ready: ${ctx.id}`);ctx.gradle=options.gradle;
     if(!which(ctx.gradle))for(const candidate of ['../android/gradlew']){if(executable(candidate)){ctx.gradle=candidate;break;}}
     if(!which(ctx.gradle))fail('Set MINITOOLS_GRADLE=/path/to/gradlew');
@@ -319,7 +357,8 @@ export async function prepareSession(){
 
 // Persistent ownership is repo-scoped and validated against the current boot instance.
 type Device = {platform:'android'|'ios';id:string;name:string;state:string};
-type Owner = Device & {token:string;logFile?:string;emulatorGraceSeconds?:number};
+type LinuxOwner = ReturnType<typeof import('./experimental/linux-live-audio-identity.mjs').observe> & {version:1;token:string;device:{id:string;avd:string;boot:string}};
+type Owner = Device & {token:string;logFile?:string;emulatorGraceSeconds?:number;linux?:LinuxOwner;linuxRoutes?:string[]};
 const registry='.minitools-devices.json';
 let ownerRecord:Owner|undefined;
 function owners():Owner[]{
@@ -348,12 +387,40 @@ async function inventory(only?:string):Promise<Device[]>{
   return list;
 }
 async function bootToken(d:Device){const r=await deviceCommand(d,'devices.bootid');return r.code?'':text(r).trim();}
-async function currentOwner(d:Device):Promise<Owner|undefined>{const candidate=owners().find(x=>x.platform===d.platform&&x.id===d.id&&x.name===d.name);if(!candidate)return;const token=await bootToken(d);if(token&&token===candidate.token)return candidate;}
+async function currentOwner(d:Device):Promise<Owner|undefined>{
+  const matches=owners().filter(x=>x.platform===d.platform&&x.id===d.id&&x.name===d.name);
+  if(matches.length!==1)return;
+  const candidate=matches[0];const token=await bootToken(d);if(!token||token!==candidate.token)return;
+  if(process.platform==='linux'){
+    if(d.platform!=='android'||d.state!=='device'||!candidate.linux||!Array.isArray(candidate.linuxRoutes)||candidate.linuxRoutes.length!==2||candidate.linuxRoutes.some(x=>typeof x!=='string'||!x.trim())||!candidate.logFile||!/^\.minitools-runtime\/emulator-[a-f0-9-]{36}\.log$/.test(candidate.logFile))return;
+    try{
+      const {observe}=await import('./experimental/linux-live-audio-identity.mjs');
+      const {validate,verify}=await import('./experimental/linux-owner-record.mjs');
+      const saved=validate(candidate.linux);
+      verify(saved,{version:1,token:saved.token,...observe(saved.token),device:{id:d.id,avd:d.name,boot:token}});
+      if(await bootToken(d)!==token)return;
+    }catch(e){log(`[OWNERSHIP] ${String(e)}\n`);return;}
+  }
+  return candidate;
+}
 async function recordOwner(p:'android'|'ios',name:string,logFile?:string){
   const d:Device={platform:p,id:ctx.id,name,state:p==='android'?'device':'Booted'};
   if(p==='ios'){const token=randomUUID();requireOK(await deviceCommand(d,'devices.mark',{appdata:token}));if(await bootToken(d)!==token)throw Error('Unable to verify iOS boot ownership marker');}
   const token=await bootToken(d);if(!token)throw Error(`Unable to verify ownership of ${d.id}`);
-  const entry={...d,token,logFile,...(p==='android'?{emulatorGraceSeconds:config.android.emulatorWaitTimeBeforeKill}:{})};saveOwners([...owners().filter(x=>x.platform!==p||x.id!==d.id),entry]);ownerRecord=entry;
+  const entry:Owner={...d,token,logFile,...(p==='android'?{emulatorGraceSeconds:config.android.emulatorWaitTimeBeforeKill}:{})};
+  if(process.platform==='linux'&&options.fast){
+    if(!linuxResourceToken||!linuxServer||!linuxResources||!linuxRoutes)throw Error('Linux resources not prepared');
+    await confirmLinuxServer();
+    const {observe}=await import('./experimental/linux-live-audio-identity.mjs');
+    const {validate}=await import('./experimental/linux-owner-record.mjs');
+    const identity=observe(linuxResourceToken);
+    assert.deepEqual({hostBoot:identity.hostBoot,server:identity.server},linuxServer);
+    assert.deepEqual(identity.resources,await linuxResources.retain());
+    if(await bootToken(d)!==token)throw Error('Linux emulator boot changed during registration');
+    entry.linux=validate({version:1,token:linuxResourceToken,...identity,device:{id:d.id,avd:d.name,boot:token}});
+    entry.linuxRoutes=linuxRoutes;
+  }
+  saveOwners([...owners().filter(x=>x.platform!==p||x.id!==d.id),entry]);ownerRecord=entry;
 }
 async function registerOwner(p:'android'|'ios',name:string,logFile?:string){
   try{await recordOwner(p,name,logFile);}catch(e){checkSignal();if(options.fast)throw e;log(`[OWNERSHIP WARNING] ${String(e)}\n`);}
@@ -389,7 +456,19 @@ async function gracefulShutdown(d:Device,child?:ChildProcess){
 async function shutdownDevice(d:Device,ownedOnly:boolean){
   const live=(await inventory(d.platform)).find(x=>x.id===d.id);if(!live)return;
   const record=await currentOwner(live);if(ownedOnly&&!record){say(`[SKIP] ${live.id}: ownership not verified`);return;}
-  await gracefulShutdown(live);forget(live);say(`[PASS] shut down ${live.name} (${live.id})`);
+  if(process.platform==='linux'){
+    if(!record?.linux)throw Error('Linux device ownership not verified');
+    const saved=record.linux;
+    const manager=createLinuxAudioResources(pulseRun,saved.token);
+    await manager.attach(saved.resources);
+    assert.deepEqual(await currentOwner(live),record,'Linux owner changed during attachment');
+    await gracefulShutdown(live);
+    const {serverIdentity}=await import('./experimental/linux-live-audio-identity.mjs');
+    assert.deepEqual(serverIdentity(),{hostBoot:saved.hostBoot,server:saved.server},'Linux audio server changed');
+    await manager.dispose({emulatorStopped:true});
+    if(JSON.stringify(await readLinuxRoutes())!==JSON.stringify(record.linuxRoutes))throw Error('Linux default route restore mismatch');
+  }else await gracefulShutdown(live);
+  forget(live);say(`[PASS] shut down ${live.name} (${live.id})`);
 }
 let emulatorLogTimer:ReturnType<typeof setInterval>|undefined;
 let drainEmulatorLog:(()=>void)|undefined;
@@ -424,10 +503,10 @@ export function clearReports(){
   if(!fs.existsSync(marker))fs.writeFileSync(marker,'',{flag:'wx'});
 }
 export async function manage(op:string[]){
-  if(process.platform!=='darwin' && !(op[0]==='clear'&&op[1]==='reports')){say('[FAIL] Requires macOS');return 1;}
+  if(process.platform!=='darwin' && !(op[0]==='clear'&&op[1]==='reports') && !(process.platform==='linux'&&op[0]==='devices')){say('[FAIL] Unsupported management operation on this host');return 1;}
   let status=0;
   const attempt=async(fn:()=>Promise<void>|void)=>{try{checkSignal();await fn();}catch(e){say(`[FAIL] ${String(e)}`);status=1;}};
-  const scan=async()=>{const devices:Device[]=[];for(const p of ['android','ios'])await attempt(async()=>{devices.push(...await inventory(p));});return devices;};
+  const scan=async()=>{const devices:Device[]=[];for(const p of (process.platform==='linux'?['android']:['android','ios']))await attempt(async()=>{devices.push(...await inventory(p));});return devices;};
   const clearTemp=async(devices:Device[])=>{
     const liveFiles=new Set(owners().filter(o=>devices.some(d=>d.platform===o.platform&&d.id===o.id)).map(o=>o.logFile));
     if(fs.existsSync('.minitools-runtime'))for(const file of fs.readdirSync('.minitools-runtime')){const path=`.minitools-runtime/${file}`;if(!liveFiles.has(path))await attempt(()=>fs.rmSync(path,{recursive:true,force:true}));}

@@ -80,7 +80,7 @@ async function entry(){
   let parsed:ReturnType<typeof parse>;try{parsed=parse(args);}catch(e){console.error(String(e)+'\n'+HELP);return 2;}
   const {o,operation,selection,selfTest}=parsed;
   if(selfTest&&selfMode!=='integration'){const {selfTest:execute}=await import('./core/self-tests/runner.ts');return execute(selfMode,o,dirname(script),script);}
-  if(process.platform==='linux'&&!operation.length&&(o.platform!=='android'||o.fast)){console.error('Linux supports only single Android sessions without --fast');return 2;}
+  if(process.platform==='linux'&&!operation.length&&o.platform!=='android'){console.error('Linux supports only Android sessions');return 2;}
   configure(o);registerSignals();
   if(operation.length)return operation[0]==='devices'&&operation.length===1?manage(operation):withSessionLock(()=>manage(operation));
   if(o.platform==='both')return withSessionLock(async()=>{if(selfTest){try{await loadTests(selection);}catch(e){console.error(String(e));return 2;}}let status=0;for(const p of ['android','ios']){const flags=['--avd',o.avd,'--ios',o.ios,...(o.fast?['--fast']:[]),...(o.verbose?['--verbose']:[]),...(selfTest?[]:['--tests-dir',selection.testsDir,...(selection.test===undefined?[]:['--test',selection.test])])];const r=await limit(config.timeouts.childSession,[process.execPath,...nodeArgs,...(selfTest?['self','test','__integration']:[]),p,...flags],false,false,undefined,false,true);if(r.code)status=1;checkSignal();}if(selfTest)console.log(`[SELF_TEST] ${status===0?'PASS':'FAIL'} both`);return status;});
