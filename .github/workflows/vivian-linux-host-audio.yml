@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: host-aware Command Matrix integration (c735d4f8).
+# Regression checkpoint: retained PulseAudio resource attachment (8d469d77).
 on:
   push:
     branches: [experiment/linux-host-audio]
