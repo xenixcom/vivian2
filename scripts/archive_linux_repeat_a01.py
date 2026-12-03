@@ -5,7 +5,7 @@ from pathlib import Path
 import android_remote_session as agent
 from archive_android_a01_once import verify_manifest
 
-def main():
+def main(expected_rounds=3):
     root=Path(os.environ["RUNNER_TEMP"])/"l06c-evidence"
     rounds=sorted(root.glob("round-*"))
     if not rounds:
@@ -27,7 +27,7 @@ def main():
         except Exception:
             print("L06C_ARCHIVE",folder.name,"complete=false",flush=True)
             complete=False
-    return 0 if complete and len(rounds)==3 else 1
+    return 0 if complete and len(rounds)==expected_rounds else 1
 
 if __name__=="__main__":
     try: raise SystemExit(main())
