@@ -67,6 +67,8 @@ jobs:
           node test/core/self-tests/linux-audio-resources.mjs
       - name: Linux session lock regression
         run: node test/core/self-tests/linux-session-lock.mjs
+      - name: Existing Linux ownership record regression
+        run: node test/core/experimental/linux-owner-record-test.mjs
       - name: Prepare PulseAudio
         id: pulse
         run: |
