@@ -113,7 +113,7 @@ export async function loadTests(selection:TestSelection):Promise<TestPlan> {
   }
   return {loaded,selected};
 }
-export async function runTests(plan:TestPlan,selection:TestSelection){
+export async function runTests(plan:TestPlan,selection:TestSelection,onStep?: (id:string,order:number)=>void){
   const loaded=plan.selected;
   const api:TestAPI={...helpers,platform,audioAnalysisTimeout:config.timeouts.audioAnalysis,selected:selection.test,caseIds:new Set(loaded.map(x=>x.test.id)),async startCapture(){const before=await count('capture_started');await run('app.start');await wait_event('capture_started',before);}};
   const deferred:string[]=[];
@@ -126,7 +126,7 @@ export async function runTests(plan:TestPlan,selection:TestSelection){
   // Each case owns its optional prerequisites; the runner does not know case IDs.
   for(const {step,test} of steps){
     if(!prepared.has(test.id)){await test.prepareStandalone?.(api);prepared.add(test.id);}
-    const result=await step.run(api);if(result)deferred.push(result.deferredFailure);
+    const result=await step.run(api);if(result)deferred.push(result.deferredFailure);else onStep?.(test.id,step.order);
   }
   if(deferred.length)fail(deferred.join('; '));pass(`Completed: ${platform}`);
 }

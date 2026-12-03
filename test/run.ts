@@ -2,11 +2,12 @@
 import { config, loadConfig } from './core/config.ts';
 import { withSessionLock } from './core/session-lock.ts';
 import { VERSION } from './core/version.ts';
+import { sourceIdentityFiles } from './core/source-identity.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Exit, log, checkSignal, limit, cleanup, registerSignals, openSession, closeSessionLog, unrefEmulator, prepareSession, configure, manage, markTestsStarted, type Options } from './core/session.ts';
+import { Exit, log, say, checkSignal, limit, cleanup, registerSignals, openSession, closeSessionLog, unrefEmulator, prepareSession, configure, manage, markTestsStarted, type Options } from './core/session.ts';
 import { loadTests, logTestIdentity, runTests, type TestSelection } from './core/tests.ts';
 
 const script = fileURLToPath(import.meta.url);
@@ -63,7 +64,7 @@ function parse(args: string[]) {
 }
 function logScriptIdentity(){
   log(`[VERSION] ${VERSION}\n`);
-  for(const name of ['run.ts','core/config.ts','core/version.ts','core/session.ts','core/tests.ts','core/commands.ts','core/audio.ts','core/host-audio.ts','core/linux-host-audio.mjs','core/linux-audio-resources.mjs','core/session-lock.ts','core/session-lock.swift','test-api.ts','test.config.json','core/audio-diagnostics.swift','core/test-app/ios/App/AppDelegate.swift']){
+  for(const name of sourceIdentityFiles){
     try {log(`[SHA256] ${name} ${createHash('sha256').update(readFileSync(name)).digest('hex')}\n`);}
     catch(e){log(`[SHA256] ${name} unavailable: ${String(e)}\n`);}
   }
@@ -87,7 +88,7 @@ async function entry(){
   let plan:Awaited<ReturnType<typeof loadTests>>;try{plan=await loadTests(selection);}catch(e){console.error(String(e));return 2;}
   return withSessionLock(async()=>{
   if(!openSession())return 1;
-  let status=0;try{logScriptIdentity();if(selfTest)log('[SELF_TEST] built-in demos\n');log(`[OPTIONS] ${JSON.stringify({...o,...selection})}\n`);log(`[CONFIG] ${JSON.stringify({...config,platform:o.platform,fast:o.fast,verbose:o.verbose,avd:o.avd,ios:o.ios,testsDir:selection.testsDir})}\n`);logTestIdentity(plan);await prepareSession();markTestsStarted();await runTests(plan,selection);checkSignal();}catch(e){status=e instanceof Exit?e.code:1;if(!(e instanceof Exit))log(String(e)+'\n');}finally{status=await cleanup(status);closeSessionLog();}
+  let status=0;try{logScriptIdentity();if(selfTest)log('[SELF_TEST] built-in demos\n');log(`[OPTIONS] ${JSON.stringify({...o,...selection})}\n`);log(`[CONFIG] ${JSON.stringify({...config,platform:o.platform,fast:o.fast,verbose:o.verbose,avd:o.avd,ios:o.ios,testsDir:selection.testsDir})}\n`);logTestIdentity(plan);await prepareSession();markTestsStarted();await runTests(plan,selection,selfTest?(id,order)=>say(`[SELF_TEST_STEP] ${id}:${order}`):undefined);checkSignal();}catch(e){status=e instanceof Exit?e.code:1;if(!(e instanceof Exit))log(String(e)+'\n');}finally{status=await cleanup(status);closeSessionLog();}
   unrefEmulator();if(selfTest)console.log(`[SELF_TEST] ${status===0?'PASS':'FAIL'} ${o.platform}`);return status;
   });
 }

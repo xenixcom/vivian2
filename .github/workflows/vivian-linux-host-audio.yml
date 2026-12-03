@@ -56,6 +56,17 @@ jobs:
           for(const name of ['Self-Test CLI: native host defaults and unsupported targets','Linux environment read-only probes and failure boundaries']){
             assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name===name&&x.status==='PASS').length,1,name);
           }
+          assert.equal(report.host,'linux');
+          assert.equal(report.requiredCoverage.requiredChecksPassed,true);
+          assert.deepEqual(report.requiredCoverage.requestedStages,['CORE']);
+          assert.deepEqual(report.requiredCoverage.missingRequired,[]);
+          for(const name of ['Self-Test required coverage and optional capabilities','Shared source identity inventory']){
+            assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name===name&&x.status==='PASS').length,1,name);
+          }
+          const {sourceIdentityFiles}=await import('./test/core/source-identity.ts');
+          const {createHash}=await import('node:crypto');
+          for(const file of sourceIdentityFiles)assert.equal(report.sha256[file],createHash('sha256').update(fs.readFileSync('test/'+file)).digest('hex'),file);
+          console.log('REQUIRED_COVERAGE_AND_IDENTITY_PASS',sourceIdentityFiles.length);
           console.log('UNIFIED_CORE_REPORT_PASS',report.counts.PASS);
           NODE
       - name: Root CLI respects configured platform and explicit override

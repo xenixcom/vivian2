@@ -11,13 +11,14 @@ import { VERSION } from '../version.ts';
 import { audioChecks } from './audio.ts';
 import { pidChecks } from './pid.ts';
 import { powerChecks } from './power.ts';
-import { integrationResult, aggregate } from './report.ts';
+import { integrationResult, aggregate, strictIntegrationResult, requiredCoverage } from './report.ts';
+import { sourceIdentityFiles } from '../source-identity.ts';
 export type Check = (name:string, fn:()=>unknown|Promise<unknown>)=>Promise<void>;
 export async function core(check:Check, root:string){
   const work=mkdtempSync(join(tmpdir(),'minitools-core-'));
   try {
     await check('CLI/config isolation, defaults and invalid inputs',()=>{
-      mkdirSync(join(work,'core'));for(const file of ['run.ts','core/config.ts','core/version.ts','core/session.ts','core/commands.ts','core/tests.ts','core/session-lock.ts','core/host-audio.ts','core/linux-host-audio.mjs','core/linux-audio-resources.mjs','package.json'])cpSync(join(root,file),join(work,file));
+      mkdirSync(join(work,'core'));for(const file of ['run.ts','core/source-identity.ts','core/config.ts','core/version.ts','core/session.ts','core/commands.ts','core/tests.ts','core/session-lock.ts','core/host-audio.ts','core/linux-host-audio.mjs','core/linux-audio-resources.mjs','package.json'])cpSync(join(root,file),join(work,file));
       const cli=(...args:string[])=>spawnSync(process.execPath,[...process.execArgv,join(work,'run.ts'),...args],{cwd:work,encoding:'utf8',timeout:config.timeouts.selfTestCLI*1000,env:{...process.env,MINITOOLS_AVD:'',MINITOOLS_IOS:'',MINITOOLS_GRADLE:''}});
       const set=(x:unknown)=>writeFileSync(join(work,'test.config.json'),JSON.stringify(x));
       set({});assert.equal(cli('ver').stdout.trim(),`MiniTools ${VERSION}`);assert.equal(cli('config','check').status,0);assert.deepEqual(JSON.parse(cli('config').stdout),defaults);
@@ -126,6 +127,34 @@ export async function core(check:Check, root:string){
       const timeout=await limit(1,[process.execPath,'-e','setInterval(()=>{},1000)'],true,true);assert.equal(timeout.code,142);assert.equal((await limit(1,[join(work,'missing-tool')],true,true)).code,127);
     });
     await check('Self Test report verdicts and missing cleanup',()=>{const clean='[TEST_RESULT] platform=android status=PASS exitCode=0\n[CLEANUP] platform=android status=PASS\n[SESSION_RESULT] platform=android status=PASS exitCode=0\n[SELF_TEST] PASS android\n';assert.equal(integrationResult('android',0,clean).status,'PASS');const warning=integrationResult('android',0,clean+'[PASS+WARNING] Audio loopback\n[NOT_TESTED] missing capability\n');assert.equal(warning.status,'PASS_WITH_WARNING');assert.equal(warning.warnings?.length,1);assert.equal(warning.notTested?.length,1);assert.equal(integrationResult('android',0,'[SELF_TEST] PASS android').status,'FAIL');assert.equal(integrationResult('android',1,clean).status,'FAIL');assert.equal(integrationResult('android',0,clean.replace('[CLEANUP] platform=android status=PASS','[CLEANUP] platform=android status=FAIL')).status,'FAIL');assert.equal(aggregate([warning]),'PASS_WITH_WARNING');assert.equal(aggregate([warning,integrationResult('android',1,clean)]),'FAIL');assert.equal(aggregate([]),'NOT_TESTED');});
+    await check('Self-Test required coverage and optional capabilities',()=>{
+      const base=(p:string)=>['[PASS] Standalone native test App installed','[PASS] Completed: '+p,'[TEST_RESULT] platform='+p+' status=PASS exitCode=0','[CLEANUP] platform='+p+' status=PASS','[SESSION_RESULT] platform='+p+' status=PASS exitCode=0','[SELF_TEST] PASS '+p];
+      const android=['audio-loopback:10','app-switch:20','screen:30','mic-permission:40','force-stop:50','app-switch:60','screen:70','mic-permission:80','force-stop:90','incoming-call:100','incoming-call:110','incoming-call:120','cpu-load:130','wav-crash-recovery:140'];
+      const ios=['audio-loopback:10','app-switch:11','incoming-call:12','screen:13','mic-permission:40','force-stop:50','mic-permission:80','force-stop:90','mic-permission:95','force-stop:96','wav-crash-recovery:140'];
+      const text=(p:string,steps:string[],notes:string[]=[])=>[...base(p),...steps.map(x=>'[SELF_TEST_STEP] '+x),...notes].join('\n');
+      const a=strictIntegrationResult('android',0,text('android',android));
+      assert.equal(a.status,'PASS');assert.equal(a.coverage?.requiredSteps.length,12);
+      const i=strictIntegrationResult('ios',0,text('ios',ios,['[NOT_TESTED] iOS simulated incoming call: no supported simctl GSM command']));
+      assert.equal(i.status,'PASS_WITH_WARNING');assert.equal(i.coverage?.requiredSteps.length,5);assert.equal(i.coverage?.optionalNotTested.length,1);
+      for(const bad of [android.slice(1),[...android,android[0]],[...android,'unknown:999']])assert.equal(strictIntegrationResult('android',0,text('android',bad)).status,'FAIL');
+      assert.equal(strictIntegrationResult('android',0,text('android',android,['[NOT_TESTED] audio loopback missing'])).status,'FAIL');
+      assert.equal(strictIntegrationResult('android',0,text('android',android).replace('[PASS] Standalone native test App installed','')).status,'FAIL');
+      assert.equal(strictIntegrationResult('android',1,text('android',android)).status,'FAIL');
+      const c={stage:'CORE',name:'core',status:'PASS' as const},e={stage:'ENVIRONMENT',name:'env',status:'PASS' as const};
+      assert(requiredCoverage('core','android',[c]).requiredChecksPassed);
+      assert(requiredCoverage('all','both',[c,e,a,i]).requiredChecksPassed);
+      assert(!requiredCoverage('all','both',[c,e,a]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[c,e,integrationResult('android',0,base('android').join('\n'))]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[c,{...e,status:'NOT_TESTED'},a]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[c,e,{...a,status:'FAIL'}]).requiredChecksPassed);
+      assert(!requiredCoverage('env','android',[]).requiredChecksPassed);
+    });
+    await check('Shared source identity inventory',()=>{
+      assert.equal(new Set(sourceIdentityFiles).size,sourceIdentityFiles.length);
+      for(const file of sourceIdentityFiles)assert(existsSync(join(root,file)),'Missing identity source '+file);
+      for(const file of ['core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs','core/assets/tone.wav','core/test-app/android/app/src/main/java/io/labx/minitools/probe/MainActivity.java','core/test-app/ios/App/AppDelegate.swift'])
+        assert(sourceIdentityFiles.some(x=>x===file),'Missing required fingerprint '+file);
+    });
     await pidChecks(check);
     await powerChecks(check);
     await audioChecks(check,root,work);
