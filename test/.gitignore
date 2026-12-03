@@ -1,0 +1,16 @@
+.DS_Store
+node_modules/
+reports/*
+!reports/.gitkeep
+/reports.zip
+/test.config.local.json
+.minitools.lock/
+.minitools-devices.json
+.minitools-runtime/
+core/test-app/android/.gradle/
+core/test-app/android/build/
+core/test-app/android/app/build/
+core/test-app/android/local.properties
+core/test-app/ios/build/
+*.xcuserstate
+xcuserdata/

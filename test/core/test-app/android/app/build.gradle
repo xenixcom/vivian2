@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'io.labx.minitools.probe'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.labx.minitools.probe'
+        minSdk 26
+        targetSdk 32
+        versionCode 1
+        versionName '0.1'
+    }
+}

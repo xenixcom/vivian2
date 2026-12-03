@@ -1,0 +1,12 @@
+{
+  "name": "minitools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fft.js": "4.0.4"
+  },
+  "version": "1.7.2",
+  "engines": {
+    "node": ">=22.6.0"
+  }
+}

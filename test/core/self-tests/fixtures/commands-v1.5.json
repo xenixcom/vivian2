@@ -1,0 +1,653 @@
+{
+  "android:diagnostics.hostAudio": {
+    "argv": [
+      "xcrun",
+      "swift",
+      "audio-diagnostics.swift"
+    ],
+    "seconds": 30
+  },
+  "ios:diagnostics.hostAudio": {
+    "argv": [
+      "xcrun",
+      "swift",
+      "audio-diagnostics.swift"
+    ],
+    "seconds": 30
+  },
+  "android:diagnostics.mediaVolume": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "cmd",
+      "media_session",
+      "volume",
+      "--stream",
+      "3",
+      "--get"
+    ],
+    "seconds": 15
+  },
+  "android:audio.mediaVolume.set": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "cmd",
+      "media_session",
+      "volume",
+      "--stream",
+      "3",
+      "--set",
+      "9"
+    ],
+    "seconds": 15
+  },
+  "android:diagnostics.audioState": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "dumpsys",
+      "audio"
+    ],
+    "seconds": 15
+  },
+  "android:devices.list": {
+    "argv": [
+      "adb",
+      "devices"
+    ],
+    "seconds": 15
+  },
+  "ios:devices.list": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "list",
+      "devices",
+      "-j"
+    ],
+    "seconds": 15
+  },
+  "android:devices.bootid": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "cat",
+      "/proc/sys/kernel/random/boot_id"
+    ],
+    "seconds": 15
+  },
+  "ios:devices.bootid": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "spawn",
+      "id with spaces",
+      "launchctl",
+      "getenv",
+      "MINITOOLS_OWNER"
+    ],
+    "seconds": 15
+  },
+  "ios:devices.mark": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "spawn",
+      "id with spaces",
+      "launchctl",
+      "setenv",
+      "MINITOOLS_OWNER",
+      "/data path"
+    ],
+    "seconds": 15
+  },
+  "android:fixture.exists": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "pm",
+      "path",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:fixture.clear": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "run-as",
+      "app.id",
+      "rm",
+      "-rf",
+      "files/minitest"
+    ],
+    "seconds": 15
+  },
+  "android:platform.avds": {
+    "argv": [
+      "/path with spaces/emulator",
+      "-list-avds"
+    ],
+    "seconds": 15
+  },
+  "android:platform.devices": {
+    "argv": [
+      "adb",
+      "devices"
+    ],
+    "seconds": 15
+  },
+  "ios:platform.devices": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "list",
+      "devices",
+      "available"
+    ],
+    "seconds": 15
+  },
+  "android:platform.wait": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "wait-for-device"
+    ],
+    "seconds": 240
+  },
+  "android:platform.boot": {
+    "argv": [
+      "/path with spaces/emulator",
+      "-avd",
+      "AVD test",
+      "-no-window",
+      "-no-boot-anim",
+      "-no-snapshot-load",
+      "-no-snapshot-save",
+      "-allow-host-audio"
+    ],
+    "seconds": 15
+  },
+  "ios:platform.boot": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "boot",
+      "id with spaces"
+    ],
+    "seconds": 60
+  },
+  "android:platform.name": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "emu",
+      "avd",
+      "name"
+    ],
+    "seconds": 15
+  },
+  "android:platform.ready": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "getprop",
+      "sys.boot_completed"
+    ],
+    "seconds": 15
+  },
+  "ios:platform.ready": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "bootstatus",
+      "id with spaces",
+      "-b"
+    ],
+    "seconds": 240
+  },
+  "android:platform.hostmic": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "emu",
+      "avd",
+      "hostmicon"
+    ],
+    "seconds": 15
+  },
+  "android:platform.shutdown": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "reboot",
+      "-p"
+    ],
+    "seconds": 20
+  },
+  "ios:platform.shutdown": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "shutdown",
+      "id with spaces"
+    ],
+    "seconds": 30
+  },
+  "ios:platform.appservice": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "listapps",
+      "id with spaces"
+    ],
+    "seconds": 12
+  },
+  "android:app.build": {
+    "argv": [
+      "/gradle path",
+      "-p",
+      "test-app/android",
+      ":app:assembleDebug",
+      "--console=plain"
+    ],
+    "seconds": 300
+  },
+  "ios:app.build": {
+    "argv": [
+      "xcodebuild",
+      "-project",
+      "test-app/ios/MiniTestApp.xcodeproj",
+      "-scheme",
+      "MiniTestApp",
+      "-configuration",
+      "Debug",
+      "-sdk",
+      "iphonesimulator",
+      "-derivedDataPath",
+      "$ROOT/test-app/ios/build",
+      "CODE_SIGNING_ALLOWED=NO",
+      "build"
+    ],
+    "seconds": 300
+  },
+  "android:app.install": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "install",
+      "-r",
+      "test-app/android/app/build/outputs/apk/debug/app-debug.apk"
+    ],
+    "seconds": 120
+  },
+  "ios:app.install": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "install",
+      "id with spaces",
+      "$ROOT/test-app/ios/build/Build/Products/Debug-iphonesimulator/MiniTestApp.app"
+    ],
+    "seconds": 120
+  },
+  "android:app.clear": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "pm",
+      "clear",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:app.start": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-n",
+      "app.id/.MainActivity"
+    ],
+    "seconds": 30
+  },
+  "ios:app.start": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "launch",
+      "id with spaces",
+      "app.id"
+    ],
+    "seconds": 30
+  },
+  "ios:app.container": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "get_app_container",
+      "id with spaces",
+      "app.id",
+      "data"
+    ],
+    "seconds": 15
+  },
+  "android:audio.play": {
+    "argv": [
+      "afplay",
+      "-v",
+      "1.0",
+      "tone.wav"
+    ],
+    "seconds": 120
+  },
+  "ios:audio.play": {
+    "argv": [
+      "afplay",
+      "-v",
+      "1.0",
+      "tone.wav"
+    ],
+    "seconds": 120
+  },
+  "android:audio.stop": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-a",
+      "android.intent.action.VIEW",
+      "-d",
+      "minitest://stop",
+      "-n",
+      "app.id/.MainActivity"
+    ],
+    "seconds": 30
+  },
+  "ios:audio.stop": {
+    "argv": [
+      "touch",
+      "/data path/Documents/minitest/stop.request"
+    ],
+    "seconds": 15
+  },
+  "android:lifecycle.home": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-a",
+      "android.intent.action.MAIN",
+      "-c",
+      "android.intent.category.HOME"
+    ],
+    "seconds": 20
+  },
+  "android:lifecycle.settings": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-a",
+      "android.settings.SETTINGS"
+    ],
+    "seconds": 20
+  },
+  "android:screen.off": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "input",
+      "keyevent",
+      "223"
+    ],
+    "seconds": 15
+  },
+  "android:screen.on": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "input",
+      "keyevent",
+      "224"
+    ],
+    "seconds": 15
+  },
+  "android:screen.state": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "dumpsys",
+      "power"
+    ],
+    "seconds": 15
+  },
+  "android:telephony.call": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "emu",
+      "gsm",
+      "call",
+      "5550100"
+    ],
+    "seconds": 20
+  },
+  "android:telephony.cancel": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "emu",
+      "gsm",
+      "cancel",
+      "5550100"
+    ],
+    "seconds": 20
+  },
+  "android:telephony.state": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "dumpsys",
+      "telephony.registry"
+    ],
+    "seconds": 15
+  },
+  "android:permission.revoke": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "pm",
+      "revoke",
+      "app.id",
+      "android.permission.RECORD_AUDIO"
+    ],
+    "seconds": 15
+  },
+  "ios:permission.revoke": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "privacy",
+      "id with spaces",
+      "revoke",
+      "microphone",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:permission.grant": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "pm",
+      "grant",
+      "app.id",
+      "android.permission.RECORD_AUDIO"
+    ],
+    "seconds": 15
+  },
+  "ios:permission.grant": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "privacy",
+      "id with spaces",
+      "grant",
+      "microphone",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:permission.state": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "dumpsys",
+      "package",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:fault.stop": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "am",
+      "force-stop",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "ios:fault.stop": {
+    "argv": [
+      "xcrun",
+      "simctl",
+      "terminate",
+      "id with spaces",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:fault.pid": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "pidof",
+      "-s",
+      "app.id"
+    ],
+    "seconds": 15
+  },
+  "android:fault.cpu": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "shell",
+      "sh",
+      "-c",
+      "end=$(( $(date +%s) + 2 )); while [ $(date +%s) -lt \"$end\" ]; do :; done"
+    ],
+    "seconds": 15
+  },
+  "android:fixture.events": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "exec-out",
+      "run-as",
+      "app.id",
+      "cat",
+      "files/minitest/events.txt"
+    ],
+    "seconds": 15
+  },
+  "ios:fixture.events": {
+    "argv": [
+      "cat",
+      "/data path/Documents/minitest/events.txt"
+    ],
+    "seconds": 15
+  },
+  "android:fixture.wav": {
+    "argv": [
+      "adb",
+      "-s",
+      "id with spaces",
+      "exec-out",
+      "run-as",
+      "app.id",
+      "cat",
+      "files/minitest/capture.wav"
+    ],
+    "seconds": 15
+  },
+  "ios:fixture.wav": {
+    "argv": [
+      "cat",
+      "/data path/Documents/minitest/capture.wav"
+    ],
+    "seconds": 15
+  }
+}

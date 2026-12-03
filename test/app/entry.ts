@@ -1,0 +1,77 @@
+// Injected only by `vite build --mode test`. No product or native API changes.
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Recorder } from '../../src/plugins/recorder';
+
+const directory = Directory.Data;
+const folder = 'vivian-test';
+const path = (name: string) => `${folder}/${name}`;
+let writes: Promise<void> = Promise.resolve();
+let writeError: unknown;
+function record(event: string, value?: unknown): Promise<void> {
+  const line = JSON.stringify({ event, at: Date.now(), value }) + '\n';
+  writes = writes.then(async () => {
+    await Filesystem.appendFile({ directory, path: path('events.txt'), data: line, encoding: Encoding.UTF8 });
+  }).catch(error => { writeError = error; console.error('Vivian test evidence write failed', error); });
+  return writes;
+}
+function describe(error: unknown) {
+  if (error && typeof error === 'object') {
+    return { ...error, message: String((error as Error).message ?? error) };
+  }
+  return String(error);
+}
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+async function init() {
+  // Host clears this directory before launch. The entry never starts recording on its own.
+  await Filesystem.writeFile({ directory, path: path('events.txt'), data: '', encoding: Encoding.UTF8, recursive: true });
+  let dataWrites: Promise<void> = Promise.resolve();
+  let evidenceError: unknown;
+  await Recorder.addListener('state', value => { void record('state', value); });
+  await Recorder.addListener('duration', value => { void record('duration', value); });
+  await Recorder.addListener('error', value => { void record('error', value); });
+  await Recorder.addListener('data', value => {
+    void record('data', value);
+    // Capture the actual URI before another start can clear the Recorder cache.
+    dataWrites = dataWrites.then(async () => {
+      const read = await Filesystem.readFile({ path: value.uri });
+      if (typeof read.data !== 'string') throw Error('Native WAV was not base64');
+      await Filesystem.writeFile({ directory, path: path('capture.wav'), data: read.data });
+      await record('wav_saved', { uri: value.uri, size: value.size });
+    }).catch(async error => { evidenceError = error; await record('evidence_error', describe(error)); });
+  });
+  // Android may briefly reject state queries before its service binds.
+  let ready = false;
+  let lastReadinessError: unknown;
+  for (let i = 0; i < 40; i++) {
+    try { if ((await Recorder.getState()).state === 'idle') { ready = true; break; } }
+    catch (error) { lastReadinessError = describe(error); }
+    await sleep(250);
+  }
+  if (!ready) throw Error(`Recorder did not become idle: ${JSON.stringify(lastReadinessError)}`);
+  await record('ready');
+  for (;;) {
+    if (writeError) throw writeError;
+    const files = (await Filesystem.readdir({ directory, path: folder })).files.map(file => file.name);
+    for (const command of ['start', 'stop'] as const) {
+      const request = `${command}.request`;
+      if (!files.includes(request)) continue;
+      await Filesystem.deleteFile({ directory, path: path(request) });
+      await record('command', command);
+      try {
+        if (command === 'start') {
+          if ((await Recorder.checkPermissions()).microphone !== 'granted') throw Error('Microphone permission not granted');
+          if ((await Recorder.getState()).state !== 'idle') throw Error('Recorder is not idle');
+          await Recorder.start({ auto: false, options: { input: { quality: 'medium' } } });
+          await record('start_resolved', { state: await Recorder.getState(), options: await Recorder.getOptions() });
+        } else {
+          const result = await Recorder.stop();
+          await record('stop_resolved', { returnedVoid: result === undefined, state: await Recorder.getState() });
+          await dataWrites;
+          if (evidenceError) throw evidenceError;
+        }
+      } catch (error) { await record('command_error', { command, error: describe(error) }); }
+    }
+    await sleep(100);
+  }
+}
+void init().catch(async error => { await record('entry_error', describe(error)); console.error('Vivian test entry failed', error); });

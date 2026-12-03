@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { config } from '../config.ts';
+import type { Check } from './core.ts';
+export async function sessionChecks(check:Check,root:string){
+  for(const platform of ['android','ios'])for(const [fast,foreign,scenario] of [[true,false,'normal'],[false,false,'normal'],[false,true,'normal'],[false,false,'stale'],[false,false,'failure'],[false,false,'shutdown-timeout'],[false,false,'shutdown-disconnect'],[true,false,'signal']] as const){
+    await check(`Session mock: ${platform} fast=${fast} foreign=${foreign} ${scenario}`,()=>{const r=spawnSync(process.execPath,[...process.execArgv,join(root,'core/self-tests/session-fixture.mjs'),platform,String(fast),String(foreign),scenario],{cwd:root,encoding:'utf8',timeout:config.timeouts.selfTestHarness*1000});assert.equal(r.status,0,`${r.error??''}\n${r.stdout}\n${r.stderr}`);});
+  }
+  await check('Android cold boot: configured emulator grace is inherited',()=>{const r=spawnSync(process.execPath,[...process.execArgv,join(root,'core/self-tests/session-fixture.mjs'),'android','false','false','cold'],{cwd:root,encoding:'utf8',timeout:config.timeouts.selfTestHarness*1000});assert.equal(r.status,0,`${r.error??''}\n${r.stdout}\n${r.stderr}`);});
+  await check('Polling: actual event readback success and bounded failure',()=>{const r=spawnSync(process.execPath,[...process.execArgv,join(root,'core/self-tests/session-fixture.mjs'),'android','false','false','polling'],{cwd:root,encoding:'utf8',timeout:config.timeouts.selfTestHarness*1000});assert.equal(r.status,0,`${r.error??''}\n${r.stdout}\n${r.stderr}`);});
+}

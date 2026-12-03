@@ -1,0 +1,7 @@
+{
+  "name": "vivian",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "vue-vite"
+}

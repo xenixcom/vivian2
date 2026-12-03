@@ -1,0 +1,221 @@
+name: Vivian A-01 Integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Test platform
+        required: true
+        type: choice
+        default: android
+        options:
+          - android
+          - ios
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vivian-ios-a01
+  cancel-in-progress: false
+
+jobs:
+  a01:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ${{ inputs.platform == 'android' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Public source preflight
+        run: python3 scripts/public_guard.py
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            test/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix test ci
+      - name: Select available iOS simulator
+        if: inputs.platform == 'ios'
+        run: |
+          xcodebuild -version
+          xcrun simctl list -j devices available > "$RUNNER_TEMP/vivian-devices.json"
+          name="$(python3 - "$RUNNER_TEMP/vivian-devices.json" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))['devices']
+          for runtime, entries in sorted(devices.items(), reverse=True):
+              for device in entries:
+                  if 'iOS' in runtime and device['name'].startswith('iPhone') and device.get('isAvailable') and device['state'] == 'Shutdown':
+                      print(device['name'])
+                      sys.exit(0)
+          raise SystemExit('No available shutdown iPhone simulator')
+          PY
+          )"
+          echo "MINITOOLS_IOS=$name" >> "$GITHUB_ENV"
+          echo "Selected simulator name: $name"
+      - name: Set up Java 21 for Android
+        if: inputs.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Provision Android SDK and emulator
+        if: inputs.platform == 'android'
+        run: |
+          uname -m
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then
+            manager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          test -n "$manager"
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          export PATH="$(dirname "$manager"):$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "MINITOOLS_AVD=Vivian_API33"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$(dirname "$manager")" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
+          "$manager" --sdk_root="$sdk_root" "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-33;google_apis;x86_64"
+          "$sdk_root/emulator/emulator" -accel-check
+          printf 'no\n' | avdmanager create avd --name Vivian_API33 --package "system-images;android-33;google_apis;x86_64" --device pixel_6
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path.home() / '.android' / 'avd'
+          config = root / 'Vivian_API33.avd' / 'config.ini'
+          if not config.is_file():
+              raise SystemExit(f'AVD config missing: {config}')
+          overrides = {
+              'hw.lcd.width': '480',
+              'hw.lcd.height': '800',
+              'hw.lcd.density': '160',
+              'hw.ramSize': '2048',
+              'hw.camera.front': 'none',
+              'hw.camera.back': 'none',
+              'hw.audioInput': 'yes',
+              'hw.audioOutput': 'yes',
+          }
+          lines = [line for line in config.read_text().splitlines()
+                   if line.split('=', 1)[0].strip() not in overrides]
+          lines.extend(f'{key}={value}' for key, value in overrides.items())
+          config.write_text('\n'.join(lines) + '\n')
+          for key, value in overrides.items():
+              print(f'{key}={value}')
+          PY
+          "$sdk_root/emulator/emulator" -list-avds
+      - name: Provision host audio tools
+        run: |
+          brew install switchaudio-osx
+          brew install --cask blackhole-2ch
+          echo "Installed audio driver:"
+          ls -ld /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          echo "Audio devices before CoreAudio reload:"
+          SwitchAudioSource -a -t input
+          SwitchAudioSource -a -t output
+          if ! (SwitchAudioSource -a -t input | grep -Fxq 'BlackHole 2ch') || ! (SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'); then
+            echo "Reloading CoreAudio on disposable runner"
+            sudo launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          fi
+          for attempt in {1..12}; do
+            inputs="$(SwitchAudioSource -a -t input || true)"
+            outputs="$(SwitchAudioSource -a -t output || true)"
+            if grep -Fxq 'BlackHole 2ch' <<< "$inputs" && grep -Fxq 'BlackHole 2ch' <<< "$outputs"; then
+              echo "BlackHole input and output detected"
+              printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+              exit 0
+            fi
+            echo "CoreAudio device detection attempt $attempt/12"
+            sleep 5
+          done
+          printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+          echo "::error::BlackHole unavailable after CoreAudio reload; A-01 NOT_TESTED"
+          exit 1
+      - name: Configure Android cloud boot allowance
+        if: inputs.platform == 'android'
+        run: |
+          test ! -e test/test.config.local.json
+          printf '%s\n' '{"polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120}}}}' > test/test.config.local.json
+          test -x android/gradlew
+          echo "MINITOOLS_GRADLE=../android/gradlew" >> "$GITHUB_ENV"
+          ./android/gradlew --version
+          (cd test && node --experimental-strip-types run.ts config check)
+      - name: MiniTools read-only environment check
+        id: envcheck
+        run: |
+          cd test
+          node --experimental-strip-types run.ts self test env "${{ inputs.platform }}" --verbose
+      - name: Prebuild Android test app before emulator boot
+        if: inputs.platform == 'android'
+        timeout-minutes: 15
+        run: |
+          node test/build-vivian.mjs android ../android/gradlew
+          test -s android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Run actual Vivian A-01
+        id: a01
+        run: |
+          if [[ "${{ inputs.platform }}" == ios ]]; then
+            ./run test ios --test A-01 --verbose
+            exit $?
+          fi
+          first=0
+          second=0
+          start=$SECONDS
+          ./run test android --test A-01 --fast --verbose || first=$?
+          echo "[SESSION_EXPERIMENT] first_exit=$first elapsed=$((SECONDS-start))s"
+          if [[ -f test/reports/android/run.log ]]; then
+            cp test/reports/android/run.log "$RUNNER_TEMP/vivian-first-run.log"
+          fi
+          if ! grep -Fq '[FAST] retained android ' "$RUNNER_TEMP/vivian-first-run.log"; then
+            echo "::error::First session did not retain its owned emulator; reuse not tested"
+            exit 1
+          fi
+          start=$SECONDS
+          ./run test android --test A-01 --fast --verbose || second=$?
+          echo "[SESSION_EXPERIMENT] second_exit=$second elapsed=$((SECONDS-start))s"
+          if ! grep -Fq '[REUSE] reused android ' test/reports/android/run.log; then
+            echo "::error::Second session did not confirm emulator reuse"
+            exit 1
+          fi
+          if [[ "$first" != 0 || "$second" != 0 ]]; then exit 1; fi
+      - name: Shut down retained Android emulator
+        if: always() && inputs.platform == 'android' && steps.a01.outcome != 'skipped'
+        run: |
+          cd test
+          node --experimental-strip-types run.ts devices clear all
+      - name: Preserve Android emulator diagnostics in job log
+        if: always() && inputs.platform == 'android'
+        run: |
+          if [[ -f test/reports/android/emulator.log ]]; then
+            echo '::group::Emulator log (last 300 lines)'
+            tail -n 300 test/reports/android/emulator.log
+            echo '::endgroup::'
+          else
+            echo 'Emulator log not available'
+          fi
+      - name: Report scope and status
+        if: always()
+        run: |
+          {
+            echo '## Vivian A-01 integration'
+            echo 'Platform: ${{ inputs.platform }}'
+            echo "Commit: $GITHUB_SHA"
+            echo 'Environment check: ${{ steps.envcheck.outcome }}'
+            echo 'A-01 runner step: ${{ steps.a01.outcome }}'
+            echo 'Job status: ${{ job.status }}'
+            echo 'Scope: native Recorder API, events, state, PCM16 WAV metadata.'
+            echo 'Not an acoustic fidelity certification: A-01 does not compare captured audio with the reference spectrum.'
+            echo 'If environment preparation fails, A-01 is NOT_TESTED.'
+          } >> "$GITHUB_STEP_SUMMARY"

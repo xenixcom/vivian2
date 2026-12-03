@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { config, tool } from '../config.ts';
+import type { Options } from '../session.ts';
+import type { Check } from './core.ts';
+function executable(name:string){const paths=name.includes('/')?[name]:(process.env.PATH||'').split(delimiter).map(p=>join(p||'.',name));return paths.find(p=>{try{accessSync(p,constants.X_OK);return statSync(p).isFile();}catch{return false;}});}
+function command(name:string,args:string[],seconds=config.timeouts.selfTestProbe){const r=spawnSync(name,args,{encoding:'utf8',timeout:seconds*1000});assert.equal(r.status,0,`${name}: ${r.error??''} ${r.stderr}`);return r.stdout;}
+export async function environment(check:Check,root:string,o:Options){
+  await check('Host is macOS',()=>assert.equal(process.platform,'darwin','Requires macOS for simulator integration'));
+  await check('Node and fft.js dependency',()=>{assert(executable(tool('node')),'Configured Node not found');command(tool('node'),['--version']);command(tool('node'),['--experimental-strip-types','-e','process.exit(0)']);createRequire(join(root,'package.json')).resolve('fft.js');});
+  await check('Fixture files and report directory write access',()=>{for(const p of ['core/assets/tone.wav','core/audio.ts','core/audio-diagnostics.swift','core/test-app'])assert(existsSync(join(root,p)),`Missing ${p}`);const parent=existsSync(join(root,'reports'))?join(root,'reports'):root;const d=mkdtempSync(join(parent,'.self-env-'));rmSync(d,{recursive:true});});
+  if(process.platform!=='darwin'){await check('macOS audio and simulator probes',()=>({status:'NOT_TESTED',detail:'Requires macOS'}));return;}
+  await check('Host audio devices and route query (read-only)',()=>{const p=tool('SwitchAudioSource');assert(executable(p),'SwitchAudioSource missing');assert(executable(tool('afplay')),'afplay missing');for(const [kind,device] of [['input',config.audio.inputDevice],['output',config.audio.outputDevice]]){const available=command(p,['-a','-t',kind]).split(/\r?\n/).map(s=>s.trim());assert(available.includes(device),`${kind} device unavailable: ${device}`);assert(command(p,['-c','-t',kind]).trim(),`No current ${kind} device`);}});
+  await check('Host audio diagnostics tool (read-only)',()=>{assert(executable(tool('xcrun')),'xcrun missing');const out=command(tool('xcrun'),['swift','core/audio-diagnostics.swift'],config.timeouts.commands['diagnostics.hostAudio'].ios);assert(out.includes('[HOST_AUDIO] input')&&out.includes('[HOST_AUDIO] output'),'No diagnostic data');return out.trim();});
+  if(o.platform!=='ios')await check('Android SDK, Gradle and configured AVD',()=>{assert(executable(tool('adb')),'adb missing');command(tool('adb'),['version']);const sdk=process.env.ANDROID_HOME||process.env.ANDROID_SDK_ROOT||join(process.env.HOME||'','Library/Android/sdk');const emulator=config.tools.emulator==='auto'?(executable(join(sdk,'emulator/emulator'))||executable('emulator')):executable(tool('emulator'));assert(emulator,'emulator missing');assert(command(emulator,['-list-avds']).split(/\r?\n/).includes(o.avd),`AVD not found: ${o.avd}`);const gradle=executable(o.gradle)||['../android/gradlew'].map(executable).find(Boolean);assert(gradle,'Gradle missing');assert(existsSync(join(root,'core/test-app/android')),'Android fixture missing');});
+  if(o.platform!=='android')await check('Xcode and configured iOS Simulator',()=>{assert(executable(tool('xcodebuild')),'xcodebuild missing');command(tool('xcodebuild'),['-version']);const data=JSON.parse(command(tool('xcrun'),['simctl','list','devices','available','-j']));const devices=Object.values(data.devices).flat() as {name:string;isAvailable?:boolean}[];assert(devices.some(d=>d.name===o.ios&&d.isAvailable!==false),`Simulator not found: ${o.ios}`);assert(existsSync(join(root,'core/test-app/ios')),'iOS fixture missing');});
+}
