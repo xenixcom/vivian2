@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - dev/remote-session-audio-control
+      - experiment/linux-host-audio
     paths:
       - .github/workflows/vivian-ios-a01-recheck.yml
 
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   ios-a01:
+    if: ${{ github.event.repository.private == false }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -22,6 +24,12 @@ jobs:
           persist-credentials: false
       - name: Check public source policy
         run: python3 scripts/public_guard.py
+      - name: Verify private evidence destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -34,6 +42,8 @@ jobs:
         run: |
           npm ci
           npm ci --prefix test
+      - name: Offline core regression
+        run: node test/run.ts self test core
       - name: Select available iPhone simulator
         run: |
           xcodebuild -version
@@ -75,10 +85,42 @@ jobs:
         run: node --experimental-strip-types test/run.ts self test env ios --verbose
       - name: Execute unchanged Vivian A-01 on iOS
         id: a01
-        run: ./run test ios --test A-01 --verbose
-      # Privacy boundary: do not upload reports/ios (capture.wav, events.jsonl,
-      # run.log) or self-test details as artifacts in a public repository.
-      # The existing GitHub job summary below contains only bounded status.
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/l06c-evidence/round-1"
+          mkdir -p "$evidence"
+          set +e
+          ./run test ios --test A-01 > "$RUNNER_TEMP/ios-cli.log" 2>&1
+          rc=$?
+          set -e
+          if [ -f test/reports/ios/run.log ]; then
+            cp test/reports/ios/run.log "$evidence/run.log"
+          else
+            cp "$RUNNER_TEMP/ios-cli.log" "$evidence/run.log"
+          fi
+          for folder in test/reports/ios/a01-*; do
+            if [ -d "$folder" ]; then cp -R "$folder" "$evidence/"; fi
+          done
+          python3 - "$evidence/run.log" "$rc" <<'PY'
+          import pathlib,re,sys
+          log=pathlib.Path(sys.argv[1]).read_text(errors='replace')
+          rc=int(sys.argv[2])
+          api='[A-01] checkpoint=assertions_passed' in log
+          cleanup='[CLEANUP] platform=ios status=PASS' in log
+          print('IOS_API', 'PASS' if api else 'FAIL')
+          print('IOS_CLEANUP', 'PASS' if cleanup else 'FAIL')
+          print('IOS_CLI_EXIT',rc)
+          sys.exit(0 if rc==0 and api and cleanup else 1)
+          PY
+      - name: Archive iOS A-01 evidence privately
+        id: archive
+        if: always() && steps.a01.outcome != 'skipped' && steps.a01.outcome != 'cancelled'
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(1))'
+      - name: Confirm no retained toolkit simulator
+        if: always() && steps.a01.outcome != 'skipped'
+        run: node test/run.ts devices clear all
       - name: Summarize execution
         if: always()
         run: |
@@ -87,5 +129,6 @@ jobs:
             echo 'Source commit: ${{ github.sha }}'
             echo 'Environment: ${{ steps.env.outcome }}'
             echo 'A-01: ${{ steps.a01.outcome }}'
+            echo 'Private archive: ${{ steps.archive.outcome }}'
             echo 'Scope: existing A-01 assertion unchanged; no Recorder source edits'
           } >> "$GITHUB_STEP_SUMMARY"
