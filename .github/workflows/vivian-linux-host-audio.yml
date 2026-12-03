@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: Linux retained-session integration.
+# Regression checkpoint: local entry point configuration precedence.
 on:
   push:
     branches: [experiment/linux-host-audio]
@@ -26,6 +26,27 @@ jobs:
         run: npm ci --prefix test
       - name: Existing MiniTools core regression
         run: node test/run.ts self test core
+      - name: Root CLI respects configured platform and explicit override
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_config=test/test.config.local.json
+          test ! -e "$local_config"
+          trap 'rm -f "$local_config"' EXIT
+          ./run test config check
+          printf '%s\n' '{"platform":"android"}' > "$local_config"
+          set +e
+          ./run test --test __missing_local_test__ > /tmp/vivian-entry.log 2>&1
+          rc=$?
+          set -e
+          test "$rc" = 2
+          grep -F 'Unknown test case: __missing_local_test__' /tmp/vivian-entry.log
+          set +e
+          ./run test ios --test __missing_local_test__ > /tmp/vivian-entry.log 2>&1
+          rc=$?
+          set -e
+          test "$rc" = 2
+          grep -F 'Linux supports only Android sessions' /tmp/vivian-entry.log
       - name: Linux CLI early rejection
         shell: bash
         run: |

@@ -4,7 +4,9 @@ cd "$(dirname "$0")"
 case "${1:-}" in
   build) shift; exec npm run build -- "$@" ;;
   android|ios) platform=$1; shift; npm run build; npx --no-install cap sync "$platform"; exec npx --no-install cap run "$platform" --no-sync "$@" ;;
-  test) shift; platform=both; case "${1:-}" in android|ios|both) platform=$1; shift;; esac
-    cd test; export VIVIAN_TEST_TARGET=1; exec node --experimental-strip-types run.ts "$platform" "$@" ;;
+  test) shift
+    cd test
+    case "${1:-}" in self) unset VIVIAN_TEST_TARGET;; *) export VIVIAN_TEST_TARGET=1;; esac
+    exec node --experimental-strip-types run.ts "$@" ;;
   *) echo 'Usage: ./run build | android | ios | test [android|ios] [options]' >&2; exit 2 ;;
 esac

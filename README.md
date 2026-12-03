@@ -63,7 +63,7 @@ Recorder 在私有 Cache 的 `recorder/` 建立暫存 WAV。正常或可封檔�
 
 `docs/Vivian_Recorder_V1_5_驗收測資與62項測試矩陣.zip` 包含矩陣、固定 WAV、產生器與 SHA-256。逐項驗收須依規格保留裝置／OS、命令、結果、事件與音訊等證據；沒有證據的項目保持 `NOT_TESTED`。真實系統音訊中斷須有獨立系統證據，不能以模擬命令成功代替。
 
-測試框架使用已移植的 MiniTools v1.7.1；框架說明見 [test/README.md](test/README.md)。
+Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Command Matrix 與 Linux Android Session 擴充；這不是正式的 MiniTools v1.8 發行版。原始框架說明見 [test/README.md](test/README.md)。
 
 ```sh
 ./run build                     # 一般建置
@@ -72,12 +72,75 @@ Recorder 在私有 Cache 的 `recorder/` 建立暫存 WAV。正常或可封檔�
 (cd test && npm ci)              # MiniTools 依賴，僅測試需要
 ./run test android --test A-01  # Android 測試建置、安裝、測試
 ./run test ios --test A-01      # iOS 測試建置、安裝、測試
-./run test                     # 兩平台依序執行
+./run test                     # 使用設定檔的預設平台（共用預設 both）
+./run test both                # 明確選擇兩平台，依序測試
 ```
 
 只有 `vite build --mode test` 注入 `test/app/entry.ts`；正常及 debug 建置不注入測試入口。切回正常版時須重新建置並同步 Capacitor Web Assets，不可直接發行上一輪測試版的 Native Build。MiniTools Core 只在 Host 端執行，不打包進 WebView。
 
-測試需符合 MiniTools 的 macOS、模擬器及音訊環境要求。獨立 MiniTools Self Test 使用原本的 fixture；直接在 `test/` 執行其 Self Test，不設定 `VIVIAN_TEST_TARGET`。Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 測試初始化會清除 Vivian App 資料。首案 A-01 已實作，尚未完成實機／模擬器驗證；不得將語法或命令解析檢查當作錄音驗收。
+Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 測試初始化會清除 Vivian App 資料。A-01 已有 Android 與 iOS 模擬器驗證紀錄；目前 Linux Android `--fast` 已有兩次獨立 CLI Session 的成功實驗，音訊判定為 PASS_WITH_WARNING。各環境及版本仍須獨立驗證，不能視為全部 62 項驗收通過。
+
+### Apple Silicon Mac 本機開發與測試
+
+使用與雲端相同的原始碼、CLI、測試案例及報告格式；不需要 GitHub Actions、Mailbox、Runner 憑證或遠端 Agent。首次建置須能取得 npm、Gradle 與 Swift Package 依賴。
+
+環境需求（Vivian 產品建置，與獨立 MiniTest fixture 需求不同）：
+
+- Node.js 24（與目前 CI 一致）、Python 3。
+- Android：JDK 21、Android SDK Platform-Tools、Emulator、SDK Platform 36、Build-Tools 36.0.0；使用倉庫內 Gradle 8.14.3 Wrapper。Apple Silicon 建議建立 API 33 Google APIs ARM64 (`arm64-v8a`) 測試 AVD，不使用 Linux Runner 的 x86_64 映像。
+- iOS：完整 Xcode、已安裝的 iOS Simulator Runtime；Simulator Debug 建置不需實機發行簽章。專案使用 Swift Package Manager。
+- 音訊：BlackHole 2ch、SwitchAudioSource；確認輸入和輸出清單都存在所配置的裝置，並授予必要的 macOS 麥克風權限。不要為本工具強制重啟本機音訊服務。
+
+從專案根目錄執行：
+
+```sh
+npm ci
+npm ci --prefix test
+node test/run.ts config check
+node test/run.ts self test core
+```
+
+Self Test 使用獨立 fixture，直接呼叫 `test/run.ts`，不要設定 `VIVIAN_TEST_TARGET`。只測單一平台時執行對應的環境檢查即可。
+
+在 `test/test.config.local.json` 設定本機名稱；檔案已排除於 Git。下列為範例，請以實際存在的 AVD、Simulator 及音訊裝置為準：
+
+```json
+{
+  "platform": "android",
+  "fast": false,
+  "avd": "Vivian_API33",
+  "ios": "iPhone 17",
+  "tools": { "gradle": "../android/gradlew" },
+  "audio": {
+    "inputDevice": "BlackHole 2ch",
+    "outputDevice": "BlackHole 2ch"
+  }
+}
+```
+
+可用 `adb devices`、`emulator -list-avds`（Android SDK emulator 需位於 PATH）、`xcrun simctl list devices available` 及 `SwitchAudioSource -a -t input` / `SwitchAudioSource -a -t output` 查閱實際環境。Android SDK 路徑可用 ANDROID_HOME 或 ANDROID_SDK_ROOT，未設定時使用 macOS 預設 SDK 路徑。CLI 明確平台選擇優先於本機設定。
+
+設定本機裝置名稱後，先檢查所需平台環境：
+
+```sh
+node test/run.ts self test env android
+node test/run.ts self test env ios
+```
+
+```sh
+./run test --test A-01
+./run test android --fast --test A-01
+./run test android --fast --test A-01
+node test/run.ts devices
+node test/run.ts devices clear all
+./run test ios --test A-01
+```
+
+`--fast` 保留已驗證所有權的模擬器，下次仍執行 Build、Install 與測試。Mac 本機建議單平台使用 `--fast`，切換平台前先清理；兩平台依序測試時使用 `./run test both --test A-01` 且配置 `fast: false`，避免兩台保留裝置同時運行。正常測試不指定 `--fast` 時仍依配置的 fast 值決定是否保留。
+
+報告保留於 `test/reports/android/` 或 `test/reports/ios/`，每次 A-01 建立獨立 a01-* 目錄；run.log 會由下一次同平台測試覆寫，需保留時先複製。正常 App 執行使用 `./run android` 或 `./run ios`，不注入測試入口。
+
+本機 M1 環境尚需實際驗證；上述是共用工具鏈的使用方式，不宣稱已在使用者 Mac 上完成測試。
 
 ### 移植版識別及相容性
 
