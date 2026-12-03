@@ -1,0 +1,91 @@
+name: Vivian iOS A-01 One-Time Regression Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev/remote-session-audio-control
+    paths:
+      - .github/workflows/vivian-ios-a01-recheck.yml
+
+permissions:
+  contents: read
+
+jobs:
+  ios-a01:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public source policy
+        run: python3 scripts/public_guard.py
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            test/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix test
+      - name: Select available iPhone simulator
+        run: |
+          xcodebuild -version
+          xcrun simctl list -j devices available > "$RUNNER_TEMP/vivian-devices.json"
+          name="$(python3 - "$RUNNER_TEMP/vivian-devices.json" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))['devices']
+          for runtime, entries in sorted(devices.items(), reverse=True):
+              for device in entries:
+                  if 'iOS' in runtime and device['name'].startswith('iPhone') and device.get('isAvailable') and device['state'] == 'Shutdown':
+                      print(device['name'])
+                      sys.exit(0)
+          raise SystemExit('No available shutdown iPhone simulator')
+          PY
+          )"
+          echo "MINITOOLS_IOS=$name" >> "$GITHUB_ENV"
+          echo "Selected simulator: $name"
+      - name: Provision reference audio loopback tools
+        run: |
+          brew install switchaudio-osx
+          brew install --cask blackhole-2ch
+          ls -ld /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          if ! (SwitchAudioSource -a -t input | grep -Fxq 'BlackHole 2ch') || ! (SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'); then
+            sudo launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          fi
+          for attempt in {1..12}; do
+            inputs="$(SwitchAudioSource -a -t input || true)"
+            outputs="$(SwitchAudioSource -a -t output || true)"
+            if grep -Fxq 'BlackHole 2ch' <<< "$inputs" && grep -Fxq 'BlackHole 2ch' <<< "$outputs"; then
+              echo 'BlackHole input and output confirmed'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo '::error::BlackHole unavailable; A-01 NOT_TESTED'
+          exit 1
+      - name: Verify read-only MiniTools iOS environment
+        id: env
+        run: node --experimental-strip-types test/run.ts self test env ios --verbose
+      - name: Execute unchanged Vivian A-01 on iOS
+        id: a01
+        run: ./run test ios --test A-01 --verbose
+      # Privacy boundary: do not upload reports/ios (capture.wav, events.jsonl,
+      # run.log) or self-test details as artifacts in a public repository.
+      # The existing GitHub job summary below contains only bounded status.
+      - name: Summarize execution
+        if: always()
+        run: |
+          {
+            echo '## Vivian iOS A-01 independent regression'
+            echo 'Source commit: ${{ github.sha }}'
+            echo 'Environment: ${{ steps.env.outcome }}'
+            echo 'A-01: ${{ steps.a01.outcome }}'
+            echo 'Scope: existing A-01 assertion unchanged; no Recorder source edits'
+          } >> "$GITHUB_STEP_SUMMARY"

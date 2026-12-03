@@ -3,6 +3,11 @@ name: Vivian Android Remote Session
 on:
   workflow_dispatch:
     inputs:
+      managed_audio:
+        description: 'Hold MiniTools audio transaction for independent recorder diagnostics (no full A01)'
+        required: true
+        type: boolean
+        default: false
       approve_private_runner:
         description: 'Allow private macOS runner usage (may consume billed minutes)'
         required: true
@@ -18,11 +23,15 @@ concurrency:
 
 jobs:
   a01:
+    # Explicit dispatch only; ordinary source edits never start a remote session.
     if: ${{ github.event.repository.private == false || inputs.approve_private_runner == true }}
     permissions:
       contents: read
     runs-on: macos-15-intel
-    timeout-minutes: 120
+    # Bounded diagnostics run; no prolonged unattended emulation.
+    timeout-minutes: 60
+    env:
+      VIVIAN_BUILD_REUSE: '1'
     defaults:
       run:
         shell: bash
@@ -36,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: |
           test -n "$GH_TOKEN" || { echo "::error::REMOTE_MAILBOX_TOKEN is not configured"; exit 1; }
-          test "$(gh api repos/xenixcom/mailbox --jq .private)" = true || { echo "::error::Private mailbox unavailable"; exit 1; }
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true || { echo "::error::Private mailbox unavailable"; exit 1; }
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -72,6 +81,7 @@ jobs:
           } >> "$GITHUB_ENV"
           printf '%s\n' "$(dirname "$manager")" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
           "$manager" --sdk_root="$sdk_root" "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-33;google_apis;x86_64"
+          echo "[HOST_RESOURCES] logical_cpu=$(sysctl -n hw.logicalcpu) memory_bytes=$(sysctl -n hw.memsize)"
           "$sdk_root/emulator/emulator" -accel-check
           printf 'no\n' | avdmanager create avd --name Vivian_API33 --package "system-images;android-33;google_apis;x86_64" --device pixel_6
           python3 - <<'PY'
@@ -85,7 +95,7 @@ jobs:
               'hw.lcd.width': '480',
               'hw.lcd.height': '800',
               'hw.lcd.density': '160',
-              'hw.ramSize': '2048',
+              'hw.ramSize': '3072',
               'hw.camera.front': 'none',
               'hw.camera.back': 'none',
               'hw.audioInput': 'yes',
@@ -129,7 +139,7 @@ jobs:
       - name: Configure Android cloud boot allowance
         run: |
           test ! -e test/test.config.local.json
-          printf '%s\n' '{"polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120}}}}' > test/test.config.local.json
+          printf '%s\n' '{"polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120},"app.start":{"android":120}}}}' > test/test.config.local.json
           test -x android/gradlew
           echo "MINITOOLS_GRADLE=../android/gradlew" >> "$GITHUB_ENV"
           ./android/gradlew --version
@@ -144,22 +154,31 @@ jobs:
         run: |
           node test/build-vivian.mjs android ../android/gradlew
           test -s android/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/android_a01_diagnostics.py verify-apk android/app/build/outputs/apk/debug/app-debug.apk
       - name: Interactive Android development session
         id: agent
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
-        run: python3 scripts/android_remote_session.py
+          MANAGED_AUDIO: ${{ inputs.managed_audio }}
+        run: |
+          if [[ "$MANAGED_AUDIO" == "true" ]]; then
+            cd test
+            node --experimental-strip-types ../scripts/android_remote_managed.mts
+          else
+            python3 scripts/android_remote_session.py
+          fi
       - name: Shut down retained Android emulator
         if: always() && steps.agent.outcome != 'skipped'
         run: |
           cd test
-          node --experimental-strip-types run.ts devices clear all
+          node --experimental-strip-types ../scripts/android_remote_cleanup.mts
       - name: Session summary
         if: always()
         run: |
           {
             echo '## Vivian Android remote session'
             echo "Run: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+            echo "Source: $GITHUB_REF_NAME @ $GITHUB_SHA"
             echo "Mailbox: xenixcom/mailbox (private)"
             echo "Mailbox branch: remote-session/vivian/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             echo 'Environment: ${{ steps.envcheck.outcome }}'

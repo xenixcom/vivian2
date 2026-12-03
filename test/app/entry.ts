@@ -21,13 +21,17 @@ function describe(error: unknown) {
   return String(error);
 }
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const launchMarker = 'VIVIAN_A01_HARNESS_DIAG';
+console.info(`${launchMarker} module_entered`);
 async function init() {
+  console.info(`${launchMarker} filesystem_begin`);
   // Host clears this directory before launch. The entry never starts recording on its own.
   await Filesystem.writeFile({ directory, path: path('events.txt'), data: '', encoding: Encoding.UTF8, recursive: true });
+  console.info(`${launchMarker} filesystem_created`);
   let dataWrites: Promise<void> = Promise.resolve();
   let evidenceError: unknown;
   await Recorder.addListener('state', value => { void record('state', value); });
-  await Recorder.addListener('duration', value => { void record('duration', value); });
+  // Poll heartbeat replaces high-rate duration evidence during Stop diagnostics.
   await Recorder.addListener('error', value => { void record('error', value); });
   await Recorder.addListener('data', value => {
     void record('data', value);
@@ -48,10 +52,31 @@ async function init() {
     await sleep(250);
   }
   if (!ready) throw Error(`Recorder did not become idle: ${JSON.stringify(lastReadinessError)}`);
+  // Discard stale requests left by previous app instance on hot reinstall.
+  for (const pending of (await Filesystem.readdir({ directory, path: folder })).files) {
+    if (pending.name === 'start.request' || pending.name === 'stop.request') {
+      await Filesystem.deleteFile({ directory, path: path(pending.name) });
+    }
+  }
   await record('ready');
+  console.info(`${launchMarker} ready_write_returned`);
+  let stopPhase = 'idle';
+  let lastBeat = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    if (stopPhase !== 'idle') console.info(`${launchMarker} stop_heartbeat phase=${stopPhase} gap_ms=${Math.round(now - lastBeat)}`);
+    lastBeat = now;
+  }, 3000);
+  const stopMark = (phase: string) => { stopPhase = phase; console.info(`${launchMarker} ${phase}`); };
+  let lastPollAt = 0;
   for (;;) {
     if (writeError) throw writeError;
     const files = (await Filesystem.readdir({ directory, path: folder })).files.map(file => file.name);
+    const now = Date.now();
+    if (now - lastPollAt >= 3000) {
+      lastPollAt = now;
+      await record('poll', { stopPending: files.includes('stop.request') });
+    }
     for (const command of ['start', 'stop'] as const) {
       const request = `${command}.request`;
       if (!files.includes(request)) continue;
@@ -64,9 +89,20 @@ async function init() {
           await Recorder.start({ auto: false, options: { input: { quality: 'medium' } } });
           await record('start_resolved', { state: await Recorder.getState(), options: await Recorder.getOptions() });
         } else {
+          // Distinguish request ingestion from native Stop completion.
+          stopMark('stop_evidence_begin');
+          await record('stop_invoked');
+          stopMark('stop_call_begin');
           const result = await Recorder.stop();
-          await record('stop_resolved', { returnedVoid: result === undefined, state: await Recorder.getState() });
+          stopMark('stop_call_returned');
+          await record('stop_returned', { returnedVoid: result === undefined });
+          stopMark('stop_state_begin');
+          const stoppedState = await Recorder.getState();
+          stopMark('stop_state_returned');
+          await record('stop_resolved', { returnedVoid: result === undefined, state: stoppedState });
+          stopMark('stop_data_wait');
           await dataWrites;
+          stopMark('idle');
           if (evidenceError) throw evidenceError;
         }
       } catch (error) { await record('command_error', { command, error: describe(error) }); }
@@ -74,4 +110,4 @@ async function init() {
     await sleep(100);
   }
 }
-void init().catch(async error => { await record('entry_error', describe(error)); console.error('Vivian test entry failed', error); });
+void init().catch(async error => { console.info(`${launchMarker} init_failed`); await record('entry_error', describe(error)); console.error('Vivian test entry failed', error); });

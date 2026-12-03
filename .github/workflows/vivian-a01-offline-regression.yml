@@ -1,0 +1,42 @@
+name: Vivian A-01 Offline Regression
+# Offline validation verifies per-chunk private readback and SHA256; no emulator.
+# Repo-source offline tests only; deliberately no Android emulator.
+
+on:
+  push:
+    branches:
+      - dev/remote-session-audio-control
+    paths:
+      - .github/workflows/vivian-a01-offline-regression.yml
+      - scripts/test_a01_event_reads.mjs
+      - scripts/android_a01_report.py
+      - scripts/test_android_a01_report.py
+      - test/tests/a01.ts
+      - scripts/archive_android_a01_once.py
+      - scripts/test_archive_android_a01_once.py
+      - scripts/test_android_a01_workflow_safety.py
+      - .github/workflows/vivian-android-a01-once.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: A-01 event-read regression (no emulator)
+        run: node --experimental-strip-types --test scripts/test_a01_event_reads.mjs
+      - name: A-01 status reporter regression
+        run: python3 scripts/test_android_a01_report.py
+      - name: Private evidence archival wiring regression (offline mocks)
+        run: python3 scripts/test_archive_android_a01_once.py
+      - name: Android A-01 workflow safety regression (offline)
+        run: python3 scripts/test_android_a01_workflow_safety.py

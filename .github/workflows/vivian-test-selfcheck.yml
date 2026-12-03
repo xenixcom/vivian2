@@ -1,0 +1,66 @@
+name: Vivian Migrated MiniTools Offline Self Test
+
+on:
+  push:
+    branches:
+      - dev/remote-session-audio-control
+    paths:
+      - .github/workflows/vivian-test-selfcheck.yml
+      - test/core/self-tests/**
+      - test/run.ts
+      - test/core/commands.ts
+      - test/core/config.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Migrated /test self test core (no emulator)
+    # MiniTools uses macOS Swift/CoreAudio and Darwin session locking.
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test dependencies
+        run: npm ci --prefix test
+      - name: Run original MiniTools offline self test core
+        run: node --experimental-strip-types test/run.ts self test core
+      - name: Preserve self-test report (PASS or FAIL)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivian-migrated-minitools-self-test-core
+          path: test/reports/self-test/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  environment:
+    name: Migrated /test read-only environment probes (iOS)
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test dependencies
+        run: npm ci --prefix test
+      - name: Read-only environment verification
+        run: node --experimental-strip-types test/run.ts self test env ios
+      - name: Preserve environment report (PASS or FAIL)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivian-migrated-minitools-self-test-env-ios
+          path: test/reports/self-test/*.json
+          if-no-files-found: warn
+          retention-days: 7

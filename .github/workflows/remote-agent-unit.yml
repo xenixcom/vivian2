@@ -1,0 +1,54 @@
+name: Remote Agent Offline Unit Tests
+
+on:
+  push:
+    branches:
+      - dev/remote-session-audio-control
+    paths:
+      - scripts/android_remote_session.py
+      - test/app/entry.ts
+      - package.json
+      - package-lock.json
+      - vite.config.ts
+      - scripts/android_a01_diagnostics.py
+      - scripts/test_android_remote_session.py
+      - scripts/android_remote_managed.mts
+      - scripts/android_remote_cleanup.mts
+      - scripts/test_build_reuse.mjs
+      - test/build-reuse.mjs
+      - test/build-vivian.mjs
+      - .github/workflows/vivian-android-remote.yml
+      - .github/workflows/remote-agent-unit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked dependencies for test harness build
+        run: npm ci
+      - name: Compile test harness without emulator
+        run: npm run build -- --mode test
+      - name: Managed adapter syntax check
+        run: node --experimental-strip-types --check scripts/android_remote_managed.mts
+      - name: Cleanup and build adapter syntax checks
+        run: |
+          node --experimental-strip-types --check scripts/android_remote_cleanup.mts
+          node --check test/build-vivian.mjs
+          node --test scripts/test_build_reuse.mjs
+      - name: Python syntax check
+        run: python3 -m py_compile scripts/android_remote_session.py scripts/test_android_remote_session.py
+      - name: Offline unit tests
+        run: |
+          python3 -m unittest discover -s scripts -p test_android_remote_session.py -v
+          python3 -m unittest discover -s scripts -p test_android_a01_workflow_safety.py -v
