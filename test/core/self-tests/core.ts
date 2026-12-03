@@ -52,13 +52,31 @@ export async function core(check:Check, root:string){
     });
     await check('Command Matrix: supported pairs, argv, timeouts, unsupported actions',()=>{
       const golden=JSON.parse(readFileSync(join(root,'core/self-tests/fixtures/commands-v1.5.json'),'utf8'));let count=0;for(const [action, platforms] of Object.entries(defaults.timeouts.commands))for(const platform of ['android','ios'] as const){
-        const ctx={platform,emulator:'/path with spaces/emulator',id:'id with spaces',AVD:'AVD test',APP:'app.id',gradle:'/gradle path',appdata:'/data path',volumeIndex:'9'};
+        const ctx={host:'darwin',platform,emulator:'/path with spaces/emulator',id:'id with spaces',AVD:'AVD test',APP:'app.id',gradle:'/gradle path',appdata:'/data path',volumeIndex:'9'};
         if(!Object.hasOwn(platforms,platform)){assert.throws(()=>resolve(action,ctx),/UNSUPPORTED/);continue;}
         const r=resolve(action,ctx);assert.equal(r.seconds,(config.timeouts.commands[action as keyof typeof defaults.timeouts.commands] as Record<string,number>)[platform]);assert(r.argv.length&&r.argv.every(a=>typeof a==='string'&&!/\$\{/.test(a)));count++;
         const expected=golden[`${platform}:${action}`];assert(expected,`Missing baseline ${platform}:${action}`);assert.equal(expected.seconds,(platforms as Record<string,number>)[platform]);const argv=expected.argv.map((a:string)=>a.replace('$ROOT',process.cwd()).replace(/(^|\/)test-app\//,'$1core/test-app/').replace(/^tone\.wav$/,'core/assets/tone.wav').replace(/^audio-diagnostics\.swift$/,'core/audio-diagnostics.swift'));if(action==='audio.play')argv[2]=Number.isInteger(config.audio.volume.playback)?config.audio.volume.playback.toFixed(1):String(config.audio.volume.playback);assert.deepEqual(r.argv,argv,`${platform}:${action}`);
         if(action==='app.build'&&platform==='android')assert.equal(r.argv[0],ctx.gradle);
         if(action==='audio.play')assert.equal(Number(r.argv[2]),config.audio.volume.playback);
       }assert.equal(count,58);assert.equal(Object.keys(golden).length,count);assert.throws(()=>resolve('invalid',{} as any),/UNSUPPORTED/);
+    });
+    await check('Command Matrix: Linux host branches and explicit rejection',()=>{
+      const ctx={host:'linux',platform:'android',emulator:'/path with spaces/emulator',id:'id with spaces',AVD:'AVD test',APP:'app.id',gradle:'/gradle path',appdata:'/data path',volumeIndex:'9',audioSink:'vivian_test_in'};
+      assert.deepEqual(resolve('app.install',ctx),resolve('app.install',{...ctx,host:'darwin'}));
+      assert.deepEqual(resolve('platform.boot',ctx).argv,[ctx.emulator,'-avd',ctx.AVD,'-no-snapshot-load','-no-snapshot-save','-no-boot-anim','-allow-host-audio']);
+      const original=config.audio.volume.playback;
+      try{
+        config.audio.volume.playback=1;
+        assert.deepEqual(resolve('audio.play',ctx).argv,['paplay','--device=vivian_test_in','--volume=65536','core/assets/tone.wav']);
+        assert.throws(()=>resolve('audio.play',{...ctx,audioSink:undefined}),/Linux audio not prepared/);
+        assert.throws(()=>resolve('audio.play',{...ctx,audioSink:'bad name'}),/Linux audio not prepared/);
+        config.audio.volume.playback=0.5;
+        assert.throws(()=>resolve('audio.play',ctx),/unity playback volume/);
+      }finally{config.audio.volume.playback=original;}
+      assert.throws(()=>resolve('diagnostics.hostAudio',ctx),/UNSUPPORTED/);
+      assert.throws(()=>resolve('app.install',{...ctx,platform:'ios'}),/UNSUPPORTED/);
+      assert.throws(()=>resolve('app.install',{...ctx,platform:'both'}),/UNSUPPORTED/);
+      assert.throws(()=>resolve('app.install',{...ctx,host:'win32'}),/UNSUPPORTED/);
     });
     await check('Demo loader, selection, actual execution ordering and deferred failures',async()=>{
       const plan=await loadTests({testsDir:join(root,'demos')});assert.equal(plan.loaded.length,8);assert.equal((await loadTests({testsDir:join(root,'demos'),test:'audio-loopback'})).selected.length,1);

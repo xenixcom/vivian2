@@ -5,7 +5,6 @@ import {spawnSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {loadConfig,tool} from '../config.ts';
 import {resolve} from '../commands.ts';
-import {createLinuxAudio} from '../linux-host-audio.mjs';
 import {read} from './linux-owner-record.mjs';
 import type {TestAPI} from '../../test-api.ts';
 process.env.VIVIAN_TEST_TARGET='1';
@@ -14,7 +13,7 @@ process.chdir(new URL('../../',import.meta.url).pathname);
 const file=process.env.VIVIAN_LINUX_OWNER_RECORD!;const owner=read(file);
 const cfg=loadConfig();
 assert([cfg.audio.volume.hostInput,cfg.audio.volume.hostOutput,cfg.audio.volume.playback].every(v=>v===1));
-const ctx={platform:'android',id:owner.device.id,AVD:owner.device.avd,APP:'io.labx.vivian',emulator:'',gradle:cfg.tools.gradle,appdata:'',volumeIndex:''};
+const ctx={host:process.platform,platform:'android',audioSink:owner.resources[0].name,id:owner.device.id,AVD:owner.device.avd,APP:'io.labx.vivian',emulator:'',gradle:cfg.tools.gradle,appdata:'',volumeIndex:''};
 const log=(s:string)=>process.stdout.write(s);
 function exec(argv:string[],seconds=30){
  const r=spawnSync(tool(argv[0]),argv.slice(1),{encoding:'buffer',timeout:seconds*1000,maxBuffer:16*1024*1024});
@@ -22,10 +21,9 @@ function exec(argv:string[],seconds=30){
  return {code:r.status??1,out:r.stdout??Buffer.alloc(0),err:r.stderr??Buffer.alloc(0)};
 }
 function requireOK<T extends {code:number}>(r:T):T{if(r.code!==0)throw Error('command exit='+r.code);return r;}
-const pulse=createLinuxAudio(async argv=>requireOK(exec(argv,15)).out.toString(),{input:owner.resources[0].name+'.monitor',output:owner.resources[1].name,moduleIds:owner.resources.map(x=>x.id)});
 function read_action(name:string,_quiet=false){
  const a=resolve(name,ctx);
- return Promise.resolve(exec(name==='audio.play'?pulse.playbackCommand('core/assets/tone.wav'):a.argv,a.seconds||120));
+ return Promise.resolve(exec(a.argv,a.seconds||120));
 }
 async function run(name:string){requireOK(await read_action(name));}
 function verifyOwner(){requireOK(exec([process.execPath,'core/experimental/linux-owner-emulator-test.mjs','verify',file],90));}

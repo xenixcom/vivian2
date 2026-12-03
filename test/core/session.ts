@@ -70,16 +70,9 @@ export async function limit(timeout: number, argv: string[], capture = false, qu
 export const text = (r: Result) => r.out.toString().replace(/\n+$/, '');
 export function requireOK(r: Result) { if (r.code) throw new Exit(r.code); return r; }
 async function cmd(timeout: number, argv: string[]) { const r = await limit(timeout, argv); if (r.code) { say(`[FAIL] exit=${r.code}: ${argv.join(' ')}`); throw new Exit(r.code); } }
-const ctx: Context = {platform, APP: process.env.VIVIAN_TEST_TARGET === '1' ? 'io.labx.vivian' : 'io.labx.minitools.probe', AVD: process.env.MINITOOLS_AVD || 'Medium_Phone', id: '', emulator: '', gradle: '', appdata: ''};
+const ctx: Context = {host:process.platform,platform, APP: process.env.VIVIAN_TEST_TARGET === '1' ? 'io.labx.vivian' : 'io.labx.minitools.probe', AVD: process.env.MINITOOLS_AVD || 'Medium_Phone', id: '', emulator: '', gradle: '', appdata: ''};
 const route = (kind:string) => kind==='input'?config.audio.inputDevice:config.audio.outputDevice;
-const action = (name: string) => {
-  const a=resolve(name,ctx);
-  if(process.platform==='linux'&&name==='audio.play'){
-    if(!linuxAudio)throw Error('Linux audio not prepared');
-    return {...a,argv:linuxAudio.playbackCommand('core/assets/tone.wav')};
-  }
-  return a;
-};
+const action = (name: string) => resolve(name,ctx);
 export async function run(name: string) { const a = action(name); await cmd(a.seconds, a.argv); }
 export async function read_action(name: string, quiet = false) { const a = action(name); return limit(a.seconds, a.argv, true, quiet,undefined,name==='fixture.wav'); }
 async function host_load() { const r = await limit(config.timeouts.hostLoad, ['ps','-A','-o','%cpu=,comm='], true); let s=0,n=0; for (const line of text(r).split('\n')) { const fields=line.trim().split(/\s+/); if (/CoreSimulator|launchd_sim|installd|SpringBoard|simulatord/.test(fields[1] || '')) {s+=Number(fields[0]);n++;} } return `simulatorHostCPU=${s.toFixed(0)}% processes=${n}`; }
@@ -248,6 +241,7 @@ export async function prepareSession(){
       log('[S3] explicit default routes verified\n');
     }
     linuxAudio=createLinuxAudio(pulseRun,resources);
+    ctx.audioSink=resources.input.slice(0,-8);
     if(config.audio.hostVolumePolicy==='observe')notTested('Linux host volume enforcement disabled by observe policy');
     else await linuxAudio.apply();
     log('[HOST_AUDIO] Linux '+JSON.stringify(await linuxAudio.probe())+'\n');

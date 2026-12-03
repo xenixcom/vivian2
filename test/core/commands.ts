@@ -1,15 +1,17 @@
 import { config, commandTimeout } from './config.ts';
-// Action × platform command matrix. No host shell or eval.
-export type Context = { platform: string; emulator: string; id: string; AVD: string; APP: string; gradle: string; appdata: string; volumeIndex?: string };
+// Action × platform command matrix with host-specific entries where required. No host shell or eval.
+export type Context = { host: string; platform: string; audioSink?: string; emulator: string; id: string; AVD: string; APP: string; gradle: string; appdata: string; volumeIndex?: string };
 type Command = {argv: string[]; seconds: number};
 type CommandTemplate = {argv:string[]};
 type Platform = 'android' | 'ios';
+type Host = 'darwin' | 'linux';
+type PlatformCommand = CommandTemplate | Partial<Record<Host, CommandTemplate>>;
 
 // Action first, platform second. Each argv entry remains a separate argument.
 // Placeholders are substituted once, without shell expansion or eval.
-const commands: Record<string, Partial<Record<Platform, CommandTemplate>>> = {
+const commands: Record<string, Partial<Record<Platform, PlatformCommand>>> = {
   "diagnostics.hostAudio": {
-    android: {argv: ["xcrun", "swift", "core/audio-diagnostics.swift"]},
+    android: {darwin: {argv: ["xcrun", "swift", "core/audio-diagnostics.swift"]}},
     ios: {argv: ["xcrun", "swift", "core/audio-diagnostics.swift"]},
   },
   "diagnostics.mediaVolume": {
@@ -49,7 +51,10 @@ const commands: Record<string, Partial<Record<Platform, CommandTemplate>>> = {
     android: {argv: ["adb", "-s", "${id}", "wait-for-device"]},
   },
   "platform.boot": {
-    android: {argv: ["${emulator}", "-avd", "${AVD}", "-no-window", "-no-boot-anim", "-no-snapshot-load", "-no-snapshot-save", "-allow-host-audio"]},
+    android: {
+      darwin: {argv: ["${emulator}", "-avd", "${AVD}", "-no-window", "-no-boot-anim", "-no-snapshot-load", "-no-snapshot-save", "-allow-host-audio"]},
+      linux: {argv: ["${emulator}", "-avd", "${AVD}", "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim", "-allow-host-audio"]},
+    },
     ios: {argv: ["xcrun", "simctl", "boot", "${id}"]},
   },
   "platform.name": {
@@ -88,7 +93,10 @@ const commands: Record<string, Partial<Record<Platform, CommandTemplate>>> = {
     ios: {argv: ["xcrun", "simctl", "get_app_container", "${id}", "${APP}", "data"]},
   },
   "audio.play": {
-    android: {argv: ["afplay", "-v", "${playbackVolume}", "core/assets/tone.wav"]},
+    android: {
+      darwin: {argv: ["afplay", "-v", "${playbackVolume}", "core/assets/tone.wav"]},
+      linux: {argv: ["paplay", "--device=${audioSink}", "--volume=65536", "core/assets/tone.wav"]},
+    },
     ios: {argv: ["afplay", "-v", "${playbackVolume}", "core/assets/tone.wav"]},
   },
   "audio.stop": {
@@ -150,7 +158,10 @@ const commands: Record<string, Partial<Record<Platform, CommandTemplate>>> = {
   },
 };
 
-export function resolve(action: string, {platform, emulator, id, AVD, APP, gradle, appdata, volumeIndex}: Context): Command {
+export function resolve(action: string, {host, platform, emulator, id, AVD, APP, gradle, appdata, volumeIndex, audioSink}: Context): Command {
+  if ((host !== 'darwin' && host !== 'linux') || (platform !== 'android' && platform !== 'ios') || (host === 'linux' && platform !== 'android')) {
+    throw new Error(`[UNSUPPORTED] ${host}:${platform}:${action}`);
+  }
   const PWD = process.cwd();
   // Vivian integration: override only product-target actions; original fixture matrix remains intact.
   if (process.env.VIVIAN_TEST_TARGET === '1' && APP === 'io.labx.vivian' && (platform === 'android' || platform === 'ios')) {
@@ -174,12 +185,16 @@ export function resolve(action: string, {platform, emulator, id, AVD, APP, gradl
     if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout(action==='test.start'?'audio.stop':action,platform)};
   }
 
-  const command = Object.hasOwn(commands, action) && (platform === 'android' || platform === 'ios')
-    ? commands[action][platform] : undefined;
-  if (!command) throw new Error(`[UNSUPPORTED] ${platform}:${action}`);
-  const values = {emulator, id, AVD, APP, gradle, appdata, PWD, volumeIndex, playbackVolume: Number.isInteger(config.audio.volume.playback) ? config.audio.volume.playback.toFixed(1) : String(config.audio.volume.playback)};
+  const entry = Object.hasOwn(commands, action) ? commands[action][platform] : undefined;
+  const command = entry && ('argv' in entry ? entry : entry[host]);
+  if (!command) throw new Error(`[UNSUPPORTED] ${host}:${platform}:${action}`);
+  if (host === 'linux' && action === 'audio.play') {
+    if (!audioSink || !/^[A-Za-z0-9_.-]+$/.test(audioSink)) throw Error('Linux audio not prepared');
+    if (config.audio.volume.playback !== 1) throw Error('Linux requires unity playback volume');
+  }
+  const values = {emulator, id, AVD, APP, gradle, appdata, PWD, volumeIndex, audioSink, playbackVolume: Number.isInteger(config.audio.volume.playback) ? config.audio.volume.playback.toFixed(1) : String(config.audio.volume.playback)};
   return {
-    argv: command.argv.map(arg => arg.replace(/\$\{(emulator|id|AVD|APP|gradle|appdata|PWD|volumeIndex|playbackVolume)\}/g,
+    argv: command.argv.map(arg => arg.replace(/\$\{(emulator|id|AVD|APP|gradle|appdata|PWD|volumeIndex|audioSink|playbackVolume)\}/g,
       (_, key: keyof typeof values) => String(values[key]))),
     seconds: commandTimeout(action, platform as Platform)
   };
