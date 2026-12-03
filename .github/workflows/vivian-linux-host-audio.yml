@@ -45,6 +45,13 @@ jobs:
             console.log('UNIFIED_CORE_SUITE_PASS',name,count);
           }
           assert.equal(report.results.filter(x=>x.name==='Linux fixture result validation'&&x.status==='PASS').length,1);
+          const scenarios=['normal','fast-reuse-clear','foreign','stale-boot','partial-write','install-failure','signal','shutdown-timeout','server-replaced','resource-replaced'];
+          for(const scenario of scenarios){
+            const matches=report.results.filter(x=>x.stage==='CORE'&&x.name==='Linux Session lifecycle: '+scenario);
+            assert.equal(matches.length,1,scenario);
+            assert.equal(matches[0].status,'PASS',scenario);
+            console.log('LINUX_SESSION_MOCK_PASS',scenario);
+          }
           console.log('UNIFIED_CORE_REPORT_PASS',report.counts.PASS);
           NODE
       - name: Root CLI respects configured platform and explicit override
