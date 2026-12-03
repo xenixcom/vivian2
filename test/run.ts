@@ -25,7 +25,7 @@ Options:
   --ios <name>     iOS Simulator name
   --tests-dir <dir>  Scan test cases in this directory
   --test <id>       Run only the named customer test case
-  self test         Core + environment + built-in demos (both by default)
+  self test         Core + environment + built-in demos (macOS both; Linux android by default)
   self test core    Offline core checks
   self test env     Read-only environment checks
   clear          Remove build/temp/fixture data (keep reports/dependencies/devices)
@@ -40,7 +40,7 @@ function parse(args: string[]) {
   const selfTest=args[0]==='self';
   if(selfTest){if(args[1]!=='test')throw Error('Usage: node run.ts self test [core|env] [android|ios|both] [options]');args=args.slice(2);}
   const raw=loadConfig();
-  const o:Options={platform:selfTest?'both':raw.platform,fast:raw.fast,verbose:raw.verbose,avd:raw.avd,ios:raw.ios,gradle:raw.tools.gradle,androidVolume:raw.audio.volume.android};
+  const o:Options={platform:selfTest?(process.platform==='linux'?'android':'both'):raw.platform,fast:raw.fast,verbose:raw.verbose,avd:raw.avd,ios:raw.ios,gradle:raw.tools.gradle,androidVolume:raw.audio.volume.android};
   const selection:TestSelection={testsDir:selfTest?'demos/':raw.testsDir};
   let operation:string[]=[];let explicit=false, testOption=false;
   for(let i=0;i<args.length;i++){
@@ -79,8 +79,8 @@ async function entry(){
   if(args[0]==='self'&&args[1]==='test'&&['core','env','__integration'].includes(args[2])){selfMode=(args[2]==='__integration'?'integration':args[2]) as typeof selfMode;args=[...args.slice(0,2),...args.slice(3)];}
   let parsed:ReturnType<typeof parse>;try{parsed=parse(args);}catch(e){console.error(String(e)+'\n'+HELP);return 2;}
   const {o,operation,selection,selfTest}=parsed;
-  if(selfTest&&selfMode!=='integration'){const {selfTest:execute}=await import('./core/self-tests/runner.ts');return execute(selfMode,o,dirname(script),script);}
   if(process.platform==='linux'&&!operation.length&&o.platform!=='android'){console.error('Linux supports only Android sessions');return 2;}
+  if(selfTest&&selfMode!=='integration'){const {selfTest:execute}=await import('./core/self-tests/runner.ts');return execute(selfMode,o,dirname(script),script);}
   configure(o);registerSignals();
   if(operation.length)return operation[0]==='devices'&&operation.length===1?manage(operation):withSessionLock(()=>manage(operation));
   if(o.platform==='both')return withSessionLock(async()=>{if(selfTest){try{await loadTests(selection);}catch(e){console.error(String(e));return 2;}}let status=0;for(const p of ['android','ios']){const flags=['--avd',o.avd,'--ios',o.ios,...(o.fast?['--fast']:[]),...(o.verbose?['--verbose']:[]),...(selfTest?[]:['--tests-dir',selection.testsDir,...(selection.test===undefined?[]:['--test',selection.test])])];const r=await limit(config.timeouts.childSession,[process.execPath,...nodeArgs,...(selfTest?['self','test','__integration']:[]),p,...flags],false,false,undefined,false,true);if(r.code)status=1;checkSignal();}if(selfTest)console.log(`[SELF_TEST] ${status===0?'PASS':'FAIL'} both`);return status;});

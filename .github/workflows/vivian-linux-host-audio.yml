@@ -52,6 +52,10 @@ jobs:
             assert.equal(matches[0].status,'PASS',scenario);
             console.log('LINUX_SESSION_MOCK_PASS',scenario);
           }
+          assert.equal(report.platform,'android','Linux default Self-Test target');
+          for(const name of ['Self-Test CLI: native host defaults and unsupported targets','Linux environment read-only probes and failure boundaries']){
+            assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name===name&&x.status==='PASS').length,1,name);
+          }
           console.log('UNIFIED_CORE_REPORT_PASS',report.counts.PASS);
           NODE
       - name: Root CLI respects configured platform and explicit override

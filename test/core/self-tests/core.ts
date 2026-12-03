@@ -27,6 +27,34 @@ export async function core(check:Check, root:string){
       set({});assert.equal(cli('unknown').status,2);assert.equal(cli('self','test','--test','anything').status,2);assert.equal(cli('self','test','--tests-dir','tests').status,2);
       mkdirSync(join(work,'tests'));assert.equal(cli('android').status,2);assert(!existsSync(join(work,'reports')));assert(!existsSync(join(work,'.minitools.lock')));
     });
+    await check('Self-Test CLI: native host defaults and unsupported targets',()=>{
+      // Isolated CLI copy; stop at the dispatch boundary, never enter an integration session.
+      const dir=join(work,'core/self-tests');mkdirSync(dir,{recursive:true});
+      writeFileSync(join(dir,'runner.ts'),'export async function selfTest(mode,o){console.log(JSON.stringify({mode,platform:o.platform}));return 0;}');
+      const preload=join(work,'host.mjs');
+      writeFileSync(preload,"Object.defineProperty(process,'platform',{value:process.env.FIXTURE_HOST});");
+      const cli=(host:string,...args:string[])=>spawnSync(process.execPath,[...process.execArgv,'--import',preload,join(work,'run.ts'),...args],{cwd:work,encoding:'utf8',timeout:config.timeouts.selfTestCLI*1000,env:{...process.env,FIXTURE_HOST:host}});
+      try{
+        for(const [host,target] of [['linux','android'],['darwin','both']]){
+          for(const mode of ['core','env','all']){
+            const result=cli(host,'self','test',...(mode==='all'?[]:[mode]));
+            assert.equal(result.status,0,result.stderr);
+            assert.deepEqual(JSON.parse(result.stdout),{mode,platform:target});
+          }
+        }
+        for(const mode of ['core','env','all'])for(const target of ['ios','both']){
+          const result=cli('linux','self','test',...(mode==='all'?[]:[mode]),target);
+          assert.equal(result.status,2);assert.match(result.stderr,/Linux supports only Android sessions/);
+        }
+        const explicit=cli('darwin','self','test','env','ios');assert.equal(explicit.status,0);assert.equal(JSON.parse(explicit.stdout).platform,'ios');
+        assert(!existsSync(join(work,'reports')),'Dispatch fixture launched real tests');
+      }finally{rmSync(dir,{recursive:true,force:true});rmSync(preload,{force:true});}
+    });
+    await check('Linux environment read-only probes and failure boundaries',()=>{
+      const result=spawnSync(process.execPath,[...process.execArgv,join(root,'core/self-tests/environment-fixture.mjs')],{cwd:root,encoding:'utf8',timeout:config.timeouts.selfTestHarness*1000});
+      assert.equal(result.status,0,`${result.error??''}\n${result.stdout}\n${result.stderr}`);
+      assert.match(result.stdout,/^ENVIRONMENT_FIXTURE_PASS$/m);
+    });
     await check('Local config: deep merge, validation and environment precedence',()=>{
       const base=join(work,'test.config.json'),local=join(work,'test.config.local.json');
       const cli=(gradle='',...args:string[])=>spawnSync(process.execPath,[...process.execArgv,join(work,'run.ts'),...args],{cwd:work,encoding:'utf8',timeout:config.timeouts.selfTestCLI*1000,env:{...process.env,MINITOOLS_AVD:'',MINITOOLS_IOS:'',MINITOOLS_GRADLE:gradle}});
