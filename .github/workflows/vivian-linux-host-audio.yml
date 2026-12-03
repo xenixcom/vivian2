@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: local entry point configuration precedence.
+# Regression checkpoint: unified Core Self-Test with existing Linux fixtures.
 on:
   push:
     branches: [experiment/linux-host-audio]
@@ -24,8 +24,29 @@ jobs:
           node-version: '24'
       - name: Install isolated test dependencies
         run: npm ci --prefix test
-      - name: Existing MiniTools core regression
-        run: node test/run.ts self test core
+      - name: Unified Core Self-Test
+        run: ./run test self test core
+      - name: Verify unified report includes every existing Linux suite
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const dir='test/reports/self-test';
+          const files=fs.readdirSync(dir).filter(x=>x.endsWith('.json'));
+          assert.equal(files.length,1,'Expected exactly one self-test report');
+          const report=JSON.parse(fs.readFileSync(dir+'/'+files[0],'utf8'));
+          assert.equal(report.status,'PASS');
+          assert.equal(report.stages.core,'PASS');
+          for(const [name,count] of [['Linux Audio Adapter',9],['Linux Audio Resources',10],['Linux Ownership Record',16],['Linux Session Lock',3]]){
+            const matches=report.results.filter(x=>x.stage==='CORE'&&x.name===name);
+            assert.equal(matches.length,1,name);
+            assert.equal(matches[0].status,'PASS',name);
+            assert(matches[0].detail.startsWith(count+'/'+count+' PASS: '),name);
+            console.log('UNIFIED_CORE_SUITE_PASS',name,count);
+          }
+          assert.equal(report.results.filter(x=>x.name==='Linux fixture result validation'&&x.status==='PASS').length,1);
+          console.log('UNIFIED_CORE_REPORT_PASS',report.counts.PASS);
+          NODE
       - name: Root CLI respects configured platform and explicit override
         shell: bash
         run: |
@@ -60,15 +81,6 @@ jobs:
             test "$rc" = 2
             grep -F 'Linux supports only Android sessions' /tmp/vivian-guard.log
           done
-      - name: Offline adapter tests
-        run: |
-          set -euo pipefail
-          node test/core/self-tests/linux-host-audio.mjs
-          node test/core/self-tests/linux-audio-resources.mjs
-      - name: Linux session lock regression
-        run: node test/core/self-tests/linux-session-lock.mjs
-      - name: Existing Linux ownership record regression
-        run: node test/core/experimental/linux-owner-record-test.mjs
       - name: Prepare PulseAudio
         id: pulse
         run: |
