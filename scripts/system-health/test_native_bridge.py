@@ -11,7 +11,30 @@ import unittest
 from unittest.mock import patch
 import native_bridge as n
 
+SCHEMA_WITHOUT_INDEX = b'MODULE_SCHEMA {"keys":["argument","name"],"indexPresent":false,"indexType":"undefined"}\n'
+SCHEMA_WITH_INDEX = b'MODULE_SCHEMA {"keys":["argument","index","name"],"indexPresent":true,"indexType":"number"}\n'
+OWNER_OUTPUT = SCHEMA_WITHOUT_INDEX + SCHEMA_WITH_INDEX + b'CROSS_PROCESS_MATCH\n'
+
 class NativeTests(unittest.TestCase):
+    def test_owner_full_success_output(self):
+        self.assertTrue(n.owner_verifier_ok({'status':'OK','bytes':OWNER_OUTPUT}))
+        self.assertTrue(n.owner_verifier_ok({'status':'OK','bytes':SCHEMA_WITHOUT_INDEX*2+b'CROSS_PROCESS_MATCH\n'}))
+    def test_owner_nonzero_rejected(self):
+        for status in ('ERROR','TIMEOUT','TRUNCATED'):
+            self.assertFalse(n.owner_verifier_ok({'status':status,'bytes':OWNER_OUTPUT}))
+    def test_owner_missing_duplicate_false_marker(self):
+        for output in (b'CROSS_PROCESS_MATCH\n',OWNER_OUTPUT.replace(b'CROSS_PROCESS_MATCH\n',b''),OWNER_OUTPUT+b'CROSS_PROCESS_MATCH\n',OWNER_OUTPUT.replace(b'CROSS_PROCESS_MATCH',b'NOT_CROSS_PROCESS_MATCH'),OWNER_OUTPUT+b'extra\n'):
+            self.assertFalse(n.owner_verifier_ok({'status':'OK','bytes':output}))
+    def test_owner_malformed_schema_rejected(self):
+        for output in (OWNER_OUTPUT.replace(b'"indexPresent":false',b'"indexPresent":true'),OWNER_OUTPUT.replace(b'"undefined"',b'"number"'),OWNER_OUTPUT.replace(b'MODULE_SCHEMA ',b'UNEXPECTED ',1),OWNER_OUTPUT.replace(b'{"keys"',b'{"private"',1)):
+            self.assertFalse(n.owner_verifier_ok({'status':'OK','bytes':output}))
+    def test_collection_phase_redacted(self):
+        with self.assertRaises(n.CollectionError) as caught:
+            with n.phase('OWNER_INITIAL'):
+                raise RuntimeError('PRIVATE')
+        self.assertEqual(caught.exception.phase,'OWNER_INITIAL')
+        self.assertNotIn('PRIVATE',str(caught.exception))
+        self.assertEqual(n.CollectionError('PRIVATE').phase,'UNKNOWN')
     def command(self, code, sec=2, cap=100):
         return n.bounded([sys.executable,'-c',code],Path.cwd(),os.environ,sec,cap)
     def test_process_ok(self):
@@ -59,14 +82,15 @@ class NativeTests(unittest.TestCase):
         driver,row=self.fixture(d);calls=[]
         def run(argv,*args):
             calls.append(argv)
-            if argv[0]=='node':data=b'CROSS_PROCESS_MATCH\n' if mode!='foreign' else b'no'
+            if argv[0]=='node':data=OWNER_OUTPUT if mode!='foreign' else b'no'
             elif 'boot_id' in argv[-1]:data=(row['linux']['device']['boot'] if mode!='boot' else 'other').encode()
             elif 'date' in argv:data=b'1700000000.000\n'
             else:data=b'private raw\n'
             return {'status':'OK','bytes':data}
         with patch.dict(os.environ,RUNNER_TEMP=d):
             if mode!='ok':
-                with self.assertRaises(Exception):n.collect(driver,1,row,False,{},[],run,lambda:{})
+                with self.assertRaises(n.CollectionError) as caught:n.collect(driver,1,row,False,{},[],run,lambda:{})
+                self.assertEqual(caught.exception.phase,'OWNER_INITIAL' if mode=='foreign' else 'GUEST_CLOCK')
                 self.assertFalse((driver.EVIDENCE/'round-1/system-health').exists());self.assertFalse(any('logcat' in x for x in calls));return
             folder=n.collect(driver,1,row,False,{},[],run,lambda:{})
         self.assertEqual((folder/'hal.log').read_bytes(),b'private raw\n');m=json.loads((folder/'metadata.json').read_bytes());self.assertEqual(m['originalAcousticGate'],'FAIL_OR_NOT_TESTED');self.assertIsNone(m['originalTestResult']);self.assertEqual(m['rawLogSha256'],n.digest(b'private raw\n'));self.assertTrue(all(x[1:3]==['-s','emulator-5554'] for x in calls if x[0]=='adb'))

@@ -1,4 +1,5 @@
 name: Vivian isolated System Health diagnostic
+# H2c correction: frozen owner-verifier stdout contract and bounded phase diagnostics.
 on:
   push:
     branches: [diagnostic/system-health-linux-android]

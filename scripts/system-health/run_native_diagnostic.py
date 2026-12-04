@@ -43,9 +43,10 @@ def run_diagnostic():
     try:
         p=n.bounded(['node',str(HERE/'process-collected-cli.mjs'),str(ROOT),str(driver.EVIDENCE),run+'-'+attempt,BASE],ROOT,driver.ENV,120,16384)
         # Never relay arbitrary subprocess output to public workflow logs.
-        print('SYSTEM_HEALTH_PROCESS', 'COMPLETE' if p['status']=='OK' else 'INCOMPLETE',flush=True)
+        status=p.get('status')
+        print('SYSTEM_HEALTH_PROCESS', 'COMPLETE' if status=='OK' else 'INCOMPLETE', status if status in ('OK','ERROR','TIMEOUT','TRUNCATED') else 'UNKNOWN',flush=True)
     except Exception:
-        print('SYSTEM_HEALTH_PROCESS INCOMPLETE',flush=True)
+        print('SYSTEM_HEALTH_PROCESS INCOMPLETE UNKNOWN',flush=True)
     return rc
 
 
@@ -57,13 +58,16 @@ def archive_diagnostic():
     root=Path(os.environ['RUNNER_TEMP'])/'l06c-evidence'
     complete=True
     for number in (1,2):
+        phase='SIDECAR_BINDING'
         try:
             folder=n.safe_dir(n.safe_dir(root/f'round-{number}',root)/'system-health',root/f'round-{number}')
+            phase='DIAGNOSIS_BINDING'
             validate_diagnosis(folder,number,run,attempt)
+            phase='PRIVATE_DELIVERY'
             n.archive_sidecar(agent,folder,number,BASE,sha)
             print('SYSTEM_HEALTH_ARCHIVE COMPLETE',number,flush=True)
         except Exception:
-            complete=False;print('SYSTEM_HEALTH_ARCHIVE INCOMPLETE',number,flush=True)
+            complete=False;print('SYSTEM_HEALTH_ARCHIVE INCOMPLETE',number,phase,flush=True)
     return 0 if complete else 1
 
 

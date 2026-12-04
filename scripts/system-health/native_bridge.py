@@ -1,5 +1,6 @@
 """Isolated diagnostic bridge; original driver and exit status remain authoritative."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -122,12 +123,59 @@ def current_registry(driver):
     return rows[0]
 
 
+COLLECTION_PHASES = frozenset({
+    'REPORT_BINDING', 'OWNER_RECORD', 'OWNER_INITIAL', 'EVENT_READ',
+    'GUEST_CLOCK', 'GUEST_LOGCAT', 'OWNER_FINAL', 'PRIVATE_WRITE',
+})
+
+
+class CollectionError(RuntimeError):
+    def __init__(self, phase):
+        self.phase = phase if phase in COLLECTION_PHASES else 'UNKNOWN'
+        super().__init__('COLLECTION_FAILED')
+
+
+@contextmanager
+def phase(name):
+    try:
+        yield
+    except Exception:
+        raise CollectionError(name) from None
+
+
+def owner_verifier_ok(result):
+    # Frozen observe() emits one MODULE_SCHEMA JSON record per owned sink,
+    # then the verifier prints a single terminal marker on successful verify().
+    if result.get('status') != 'OK':
+        return False
+    try:
+        lines = result['bytes'].decode('ascii').splitlines()
+        if len(lines) != 3 or lines[-1] != 'CROSS_PROCESS_MATCH':
+            return False
+        for line in lines[:2]:
+            if not line.startswith('MODULE_SCHEMA '):
+                return False
+            record = json.loads(line[len('MODULE_SCHEMA '):])
+            if not isinstance(record, dict) or set(record) != {'keys','indexPresent','indexType'}:
+                return False
+            keys = record['keys']
+            present = record['indexPresent']
+            if (not isinstance(keys,list) or not all(isinstance(k,str) for k in keys)
+                    or keys != sorted(set(keys)) or not isinstance(present,bool)
+                    or present != ('index' in keys)
+                    or record['indexType'] != ('number' if present else 'undefined')):
+                return False
+        return True
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def verify_full(driver,row,run=bounded):
     require(current_registry(driver)==row)
     with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as d:
         p=Path(d)/'owner.json'; write_private(p,encode(row['linux']))
         r=run(['node','test/core/experimental/linux-owner-emulator-test.mjs','verify',str(p)],driver.ROOT,driver.ENV,90,4096)
-        require(r['status']=='OK' and r['bytes'].strip()==b'CROSS_PROCESS_MATCH')
+        require(owner_verifier_ok(r))
     require(current_registry(driver)==row)
 
 
@@ -135,31 +183,40 @@ def collect(driver,number,row,acoustic,before,prior_keys,run=bounded,host=host_s
     start=time.monotonic_ns()/1e6
     try: after=host()
     except Exception: after=None
-    round_dir=safe_dir(driver.EVIDENCE/f'round-{number}',driver.EVIDENCE)
-    reports=list(round_dir.glob('a01-*')); require(len(reports)==1)
-    report=safe_dir(reports[0],round_dir); require(re.fullmatch(r'a01-[A-Za-z0-9_-]{1,100}',report.name))
-    identity=owner_record(row); verify_full(driver,row,run)
+    with phase('REPORT_BINDING'):
+        round_dir=safe_dir(driver.EVIDENCE/f'round-{number}',driver.EVIDENCE)
+        reports=list(round_dir.glob('a01-*')); require(len(reports)==1)
+        report=safe_dir(reports[0],round_dir); require(re.fullmatch(r'a01-[A-Za-z0-9_-]{1,100}',report.name))
+    with phase('OWNER_RECORD'):
+        identity=owner_record(row)
+    with phase('OWNER_INITIAL'):
+        verify_full(driver,row,run)
     def guard():
         require(current_registry(driver)==row)
         r=run(['adb','-s',identity['serial'],'shell','cat','/proc/sys/kernel/random/boot_id'],driver.ROOT,driver.ENV,5,128)
         require(r['status']=='OK' and r['bytes'].decode().strip()==identity['boot'])
     def guest(args,seconds,cap):
         guard(); r=run(['adb','-s',identity['serial'],*args],driver.ROOT,driver.ENV,seconds,cap); guard(); return r
-    events=read_regular(report/'events.jsonl',256*1024)
-    clock=guest(['shell','date','+%s.%N'],5,256)
-    log=guest(['logcat','-b','main','-b','system','-d','-v','epoch','-t','4000'],10,2*1024*1024)
-    verify_full(driver,row,run); guard()
-    folder=round_dir/'system-health'; folder.mkdir(mode=0o700)
-    raw=log.pop('bytes'); clock_raw=clock.pop('bytes')
-    meta={'schema':1,'round':number,'reportName':report.name,'owner':identity,
-          'originalAcousticGate':'PASS_OR_WARNING' if acoustic else 'FAIL_OR_NOT_TESTED',
-          'originalTestResult':None,'originalStatusMeaning':'EXACT_ACOUSTIC_STATUS_NOT_COLLECTED',
-          'beforeHost':before,'afterHost':after,'priorKeys':prior_keys,
-          'clock':clock,'log':log,'captureSha256':digest(read_regular(report/'capture.wav',64*1024*1024)),
-          'eventsSha256':digest(events),'rawLogSha256':digest(raw),'clockSha256':digest(clock_raw),
-          'collectorElapsedMs':time.monotonic_ns()/1e6-start}
-    write_private(folder/'hal.log',raw); write_private(folder/'guest-clock.txt',clock_raw)
-    write_private(folder/'metadata.json',encode(meta))
+    with phase('EVENT_READ'):
+        events=read_regular(report/'events.jsonl',256*1024)
+    with phase('GUEST_CLOCK'):
+        clock=guest(['shell','date','+%s.%N'],5,256)
+    with phase('GUEST_LOGCAT'):
+        log=guest(['logcat','-b','main','-b','system','-d','-v','epoch','-t','4000'],10,2*1024*1024)
+    with phase('OWNER_FINAL'):
+        verify_full(driver,row,run); guard()
+    with phase('PRIVATE_WRITE'):
+        folder=round_dir/'system-health'; folder.mkdir(mode=0o700)
+        raw=log.pop('bytes'); clock_raw=clock.pop('bytes')
+        meta={'schema':1,'round':number,'reportName':report.name,'owner':identity,
+              'originalAcousticGate':'PASS_OR_WARNING' if acoustic else 'FAIL_OR_NOT_TESTED',
+              'originalTestResult':None,'originalStatusMeaning':'EXACT_ACOUSTIC_STATUS_NOT_COLLECTED',
+              'beforeHost':before,'afterHost':after,'priorKeys':prior_keys,
+              'clock':clock,'log':log,'captureSha256':digest(read_regular(report/'capture.wav',64*1024*1024)),
+              'eventsSha256':digest(events),'rawLogSha256':digest(raw),'clockSha256':digest(clock_raw),
+              'collectorElapsedMs':time.monotonic_ns()/1e6-start}
+        write_private(folder/'hal.log',raw); write_private(folder/'guest-clock.txt',clock_raw)
+        write_private(folder/'metadata.json',encode(meta))
     return folder
 
 
@@ -170,7 +227,10 @@ def bridge(driver,observer,host=host_snapshot):
         except Exception: before=None
         result=original(number)
         try: observer(number,result,before)
-        except Exception: print('SYSTEM_HEALTH_COLLECTION UNAVAILABLE',number,flush=True)
+        except CollectionError as exc:
+            print('SYSTEM_HEALTH_COLLECTION UNAVAILABLE',number,exc.phase,flush=True)
+        except Exception:
+            print('SYSTEM_HEALTH_COLLECTION UNAVAILABLE',number,'UNKNOWN',flush=True)
         return result
     driver.trial=wrapped
     try: return driver.main()
