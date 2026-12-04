@@ -104,6 +104,8 @@ jobs:
             test "$rc" = 2
             grep -F 'Linux supports only Android sessions' /tmp/vivian-guard.log
           done
+      - name: iOS diagnostic adapter offline checks (no simulator)
+        run: python3 scripts/ios_stop_evidence_xcrun.py --self-test
       - name: Prepare PulseAudio
         id: pulse
         run: |
