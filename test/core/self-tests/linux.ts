@@ -43,6 +43,12 @@ export async function linuxChecks(check:Check,root:string){
     const cases=completedCases(result,suite.count,'footer' in suite?suite.footer:undefined);
     return cases.length+'/'+suite.count+' PASS: '+cases.join('; ');
   });
+  if(process.platform==='linux')await check('Linux fixture atomic state publication',()=>{
+    const result=spawnSync(process.execPath,[...process.execArgv,join(root,'core/self-tests/linux-session-fixture.mjs'),'state-publication'],{
+      cwd:root,encoding:'utf8',timeout:config.timeouts.selfTestHarness*1000
+    });
+    assert.deepEqual(completedCases(result,1),['atomic-state-publication']);
+  });
   if(process.platform==='linux')for(const scenario of [
     'normal','fast-reuse-clear','foreign','stale-boot','partial-write',
     'install-failure','signal','shutdown-timeout','server-replaced','resource-replaced'

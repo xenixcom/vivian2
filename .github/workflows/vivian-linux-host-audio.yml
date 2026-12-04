@@ -57,6 +57,7 @@ jobs:
             assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name===name&&x.status==='PASS').length,1,name);
           }
           assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name==='Management inventory failure: platform context and verified cleanup'&&x.status==='PASS').length,1);
+          assert.equal(report.results.filter(x=>x.stage==='CORE'&&x.name==='Linux fixture atomic state publication'&&x.status==='PASS').length,1);
           assert.equal(report.host,'linux');
           assert.equal(report.requiredCoverage.requiredChecksPassed,true);
           assert.deepEqual(report.requiredCoverage.requestedStages,['CORE']);

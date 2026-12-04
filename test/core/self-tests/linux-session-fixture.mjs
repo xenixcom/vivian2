@@ -7,12 +7,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { Worker, workerData } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const self=fileURLToPath(import.meta.url);
 const [mode,...args]=process.argv.slice(2);
 const read=()=>JSON.parse(fs.readFileSync('state.json','utf8'));
-const save=s=>fs.writeFileSync('state.json',JSON.stringify(s));
+// The detached mock emulator can publish state while mock adb reads it.
+const save=s=>{
+  const tmp='state.json.'+process.pid+'.'+randomUUID()+'.tmp';
+  try{fs.writeFileSync(tmp,JSON.stringify(s),{flag:'wx',mode:0o600});fs.renameSync(tmp,'state.json');}
+  finally{fs.rmSync(tmp,{force:true});}
+};
 const trace=()=>fs.existsSync('trace.jsonl')?fs.readFileSync('trace.jsonl','utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
 const registry=()=>fs.existsSync('.minitools-devices.json')?JSON.parse(fs.readFileSync('.minitools-devices.json','utf8')):[];
 const boot='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -229,6 +236,47 @@ async function scenario(name){
   }finally{process.chdir(root);fs.rmSync(temp,{recursive:true,force:true});}
 }
 
-if(mode==='command')command(args[0],args.slice(1));
+// Exercise the same read/save functions with a genuine concurrent writer.
+const publicationState=n=>({n,payload:String(n).padStart(3,'0').repeat(4096)});
+function stateWriter(){
+  const gate=new Int32Array(workerData);
+  save(publicationState(1));Atomics.store(gate,0,1);Atomics.notify(gate,0);
+  Atomics.wait(gate,0,1,5000);assert.equal(Atomics.load(gate,0),2,'reader did not acknowledge');
+  for(let n=2;n<=128;n++)save(publicationState(n));
+  Atomics.store(gate,0,3);Atomics.notify(gate,0);
+}
+async function statePublication(){
+  const root=process.cwd(),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vivian-state-publication-'));
+  process.chdir(temp);let writer;
+  try{
+    save(publicationState(0));
+    const gate=new Int32Array(new SharedArrayBuffer(4));
+    writer=new Worker(new URL(import.meta.url),{argv:['state-writer'],workerData:gate.buffer});
+    const finished=new Promise(resolve=>{writer.once('error',error=>resolve({error}));writer.once('exit',code=>resolve({code}));});
+    Atomics.wait(gate,0,0,5000);
+    assert.equal(Atomics.load(gate,0),1,'writer did not publish initial state');
+    assert.deepEqual(read(),publicationState(1));
+    Atomics.store(gate,0,2);Atomics.notify(gate,0);
+    const deadline=Date.now()+5000;let reads=0,last=1;
+    do{
+      const actual=read();
+      assert(Number.isInteger(actual.n)&&actual.n>=last&&actual.n<=128);
+      assert.deepEqual(actual,publicationState(actual.n));
+      last=actual.n;reads++;
+      assert(Date.now()<deadline,'concurrent publication did not finish');
+    }while(Atomics.load(gate,0)!==3);
+    const result=await finished;assert.ifError(result.error);assert.equal(result.code,0);
+    assert(reads>0);assert.deepEqual(read(),publicationState(128));
+    assert.deepEqual(fs.readdirSync('.'),['state.json']);
+    console.log('PASS atomic-state-publication');
+  }finally{
+    if(writer)await writer.terminate();
+    process.chdir(root);fs.rmSync(temp,{recursive:true,force:true});
+  }
+}
+
+if(mode==='state-writer')stateWriter();
+else if(mode==='state-publication')await statePublication();
+else if(mode==='command')command(args[0],args.slice(1));
 else if(mode==='worker')await worker(args[0],args[1]);
 else await scenario(mode);
