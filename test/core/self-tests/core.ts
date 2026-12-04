@@ -174,9 +174,9 @@ export async function core(check:Check, root:string){
     });
     await check('System Health: observation contract fixtures',()=>{
       const result=runObservationTests();
-      assert.equal(result.passed,16);
-      assert.equal(new Set(result.tests).size,16);
-      return '16 offline fixtures; platform observations and coverage only';
+      assert.equal(result.passed,26);
+      assert.equal(new Set(result.tests).size,26);
+      return '26 offline fixtures; platform observations and A01/MiniTest event contracts only';
     });
     await check('System Health: MiniTest capture contract fixtures',async()=>{
       const result=await runMiniTestObservationFixtures();

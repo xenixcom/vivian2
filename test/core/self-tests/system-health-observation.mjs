@@ -1,5 +1,5 @@
 // Deterministic observation contract fixtures; no devices or system changes.
-import {parseGuestClock,parseHalDump,parseMiniTestEvents,associateMiniTest,platformCapabilities} from '../system-health/observation.mjs';
+import {parseA01Events,associate,parseGuestClock,parseHalDump,parseMiniTestEvents,associateMiniTest,platformCapabilities} from '../system-health/observation.mjs';
 function runObservationTests(){
   const tests=[],check=(name,fn)=>{if(!fn())throw Error("TEST_FAIL:"+name);tests.push(name);};
   const base=1700000000000,fmt=(at,msg)=>new Date(base+at).toISOString()+"\t"+msg+"\n",events=fmt(0,"created pid=1")+fmt(100,"capture_started rate=48000")+fmt(3000,"stop_requested")+fmt(3100,"capture_finished bytes=100"),win=parseMiniTestEvents(events,"android");
@@ -21,6 +21,24 @@ function runObservationTests(){
   check("coarse iOS clock not associated",()=>associateMiniTest({...win,precisionMs:1000},log,clock).level==="UNKNOWN");
   check("missing clock unknown",()=>associateMiniTest(win,log,null).level==="UNKNOWN");
   check("unsupported platform explicit",()=>platformCapabilities("darwin","ios").hal==="UNAVAILABLE"&&platformCapabilities("darwin","android").hal==="UNVERIFIED_ADAPTER"&&bad(()=>platformCapabilities("linux","ios")));
+  // Recorder A01 JSONL is not the MiniTest native event format.
+  const appRows=[
+    ["ready",0],["command",100,"start"],["start_resolved",200,{state:{state:"recording"}}],
+    ["command",3000,"stop"],["stop_invoked",3010],["stop_returned",3100],
+    ["stop_resolved",3200,{state:{state:"idle"}}],["wav_saved",3300]
+  ].map(([event,at,value])=>({event,at:base+at,value}));
+  const appText=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
+  const appEvents=appText(appRows),appWin=parseA01Events(appEvents);
+  check("A01 JSONL interval",()=>appWin.innerStartMs===base+200&&appWin.innerEndMs===base+3010&&appWin.frameClock==="UNAVAILABLE");
+  check("A01 incomplete JSONL rejected",()=>bad(()=>parseA01Events(appEvents.slice(0,-1))));
+  check("A01 duplicate start rejected",()=>bad(()=>parseA01Events(appText([...appRows.slice(0,3),appRows[2],...appRows.slice(3)]))));
+  check("A01 missing stop return rejected",()=>bad(()=>parseA01Events(appText(appRows.filter(r=>r.event!=="stop_returned")))));
+  check("A01 wall clock reversal rejected",()=>bad(()=>parseA01Events(appText(appRows.map(r=>r.event==="stop_invoked"?{...r,at:base+50}:r)))));
+  check("A01 error event rejected",()=>bad(()=>parseA01Events(appText([...appRows,{event:"evidence_error",at:base+3400}]))));
+  check("A01 nonrecording state rejected",()=>bad(()=>parseA01Events(appText(appRows.map(r=>r.event==="start_resolved"?{...r,value:{state:{state:"idle"}}}:r)))));
+  check("A01 overlap suspected only",()=>associate(appWin,log,clock).level==="SUSPECTED"&&associate(appWin,log,clock).exactFrameCorrelation==="UNAVAILABLE");
+  check("A01 prior event excluded",()=>associate(appWin,log,clock,[log.events[0].key]).candidateKeys.length===0);
+  check("A01 future window unknown",()=>associate({...appWin,savedMs:base+5000},log,clock).level==="UNKNOWN");
   return {passed:tests.length,tests};
 }
 export {runObservationTests};

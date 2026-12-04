@@ -43,6 +43,17 @@ function associate(window,log,clock,priorKeys=[]){
   return {events:observed,candidateKeys:candidates.map(e=>e.key),level:candidates.length?"SUSPECTED":"UNKNOWN",basis:candidates.length?"APP_WALL_INTERVAL_OVERLAP_UNCALIBRATED":"NO_CURRENT_ASSOCIATION",exactFrameCorrelation:"UNAVAILABLE",clockContinuity:"UNVERIFIED",halCoverage:log.status};
 }
 
+function parseA01Events(text){
+  if(typeof text!=="string"||text.length>256*1024||!text.endsWith("\n"))throw Error("EVENTS_INCOMPLETE");
+  const rows=text.trimEnd().split("\n").map(l=>JSON.parse(l));
+  if(!rows.length||rows.some((r,i)=>!r||typeof r.event!=="string"||!Number.isSafeInteger(r.at)||r.at<1e12||r.at>=1e13||(i>0&&r.at<rows[i-1].at)))throw Error("EVENTS_INVALID_OR_CLOCK_JUMP");
+  const one=(name,match=()=>true)=>{let hits=rows.filter(r=>r.event===name&&match(r));if(hits.length!==1)throw Error("EVENT_COUNT");return hits[0];};
+  const ready=one("ready"),start=one("command",r=>r.value==="start"),started=one("start_resolved"),stop=one("command",r=>r.value==="stop"),invoked=one("stop_invoked"),returned=one("stop_returned"),resolved=one("stop_resolved"),saved=one("wav_saved");
+  if(!(ready.at<=start.at&&start.at<=started.at&&started.at<=stop.at&&stop.at<=invoked.at&&invoked.at<=returned.at&&returned.at<=resolved.at&&invoked.at<=saved.at)||started.value?.state?.state!=="recording"||resolved.value?.state?.state!=="idle")throw Error("EVENT_ORDER");
+  if(rows.some(r=>["error","command_error","entry_error","evidence_error"].includes(r.event)))throw Error("EVENT_ERROR");
+  return {clock:"app_wall",outerStartMs:start.at,outerEndMs:resolved.at,innerStartMs:started.at,innerEndMs:invoked.at,readyMs:ready.at,savedMs:saved.at,frameClock:"UNAVAILABLE"};
+}
+
 function parseMiniTestEvents(text,platform){
   if(!["android","ios"].includes(platform)||typeof text!=="string"||text.length>256*1024||!text.endsWith("\n"))throw Error("FIXTURE_EVENTS_INCOMPLETE");
   const rows=text.trimEnd().split(/\r?\n/).map(line=>{
@@ -72,4 +83,4 @@ function platformCapabilities(host,platform){
   throw Error("UNSUPPORTED_PLATFORM");
 }
 
-export {parseGuestClock,parseHalDump,hostDelta,associate,parseMiniTestEvents,associateMiniTest,platformCapabilities};
+export {parseA01Events,parseGuestClock,parseHalDump,hostDelta,associate,parseMiniTestEvents,associateMiniTest,platformCapabilities};
