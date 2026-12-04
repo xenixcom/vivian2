@@ -11,6 +11,7 @@ function fixture(warning=false){
     ...requiredSystemHealthCore.map(name=>'[SELF_TEST] [CORE] PASS '+name),'[SELF_TEST] [ENVIRONMENT] PASS environment fixture',
     '[PASS] Standalone native test App installed',...steps.map(s=>'[SELF_TEST_STEP] '+s),
     ...(warning?['[NOT_TESTED] Recorder WAV crash recovery (not part of this standalone fixture)']:[]),
+    '[SYSTEM_HEALTH] capture=OBSERVED hal=INCOMPLETE',
     '[PASS] Completed: android','[TEST_RESULT] platform=android status=PASS exitCode=0',
     '[CLEANUP] platform=android status=PASS','[SESSION_RESULT] platform=android status=PASS exitCode=0',
     '[SELF_TEST] PASS android','[SELF_TEST] '+(warning?'PASS_WITH_WARNING':'PASS')+' — fixture.json'
@@ -40,4 +41,17 @@ for(const [name,change] of [
   ['fast mode',f=>f.report.config.fast=true],['missing report status',f=>delete f.report.status],
   ['contradictory stage status',f=>f.report.stages.integration='FAIL']
 ])test(name+' rejected',()=>{const f=fixture();change(f);assert.throws(()=>check(f));});
+test('diagnostic summary is separate from original verdict',()=>{
+  const f=fixture();
+  const changed=f.stdout.replace('[SYSTEM_HEALTH] capture=OBSERVED hal=INCOMPLETE','[SYSTEM_HEALTH] capture=UNAVAILABLE hal=UNAVAILABLE');
+  assert.equal(strictIntegrationResult('android',0,changed).status,'PASS');
+  assert.deepEqual(strictIntegrationResult('android',0,changed).systemHealth,{capture:'UNAVAILABLE',hal:'UNAVAILABLE',marker:'VALID'});
+  assert.throws(()=>check({...f,stdout:changed}));
+});
+test('missing and duplicate diagnostic summary are explicit',()=>{
+  const f=fixture(),line='[SYSTEM_HEALTH] capture=OBSERVED hal=INCOMPLETE';
+  assert.equal(strictIntegrationResult('android',0,f.stdout.replace(line,'')).systemHealth.marker,'MISSING');
+  assert.equal(strictIntegrationResult('android',0,f.stdout+'\n'+line).systemHealth.marker,'INVALID');
+  assert.throws(()=>check({...f,stdout:f.stdout+'\n'+line}));
+});
 test('nonzero child exit rejected',()=>assert.throws(()=>check(fixture(),'linux','android',1)));

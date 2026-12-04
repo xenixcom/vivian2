@@ -79,7 +79,10 @@ def collect(target, root, folder):
         log = root / "test/reports" / target / "run.log"
         # Disposable stage only: never destroy or mistake a previous run.log for new evidence.
         require(not log.exists() and not log.is_symlink())
-        health_before = health.inventory(log.parent)
+        try:
+            health_before = health.inventory(log.parent)
+        except Exception:
+            health_before = None
         env = {k: v for k, v in os.environ.items() if k not in
                ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT", "GH_ENTERPRISE_TOKEN", "VIVIAN_TEST_TARGET")}
         cfg = subprocess.run(["node", "test/run.ts", "config"], cwd=root, env=env,
@@ -91,6 +94,7 @@ def collect(target, root, folder):
                                 env=env, stdout=out, stderr=err, check=False).returncode
         # Diagnostic delivery is independent of the original functional verdict.
         try:
+            require(health_before is not None)
             health_status = health.collect(log.parent, health_before, folder / "system-health",
                                            sha, host, target, regular(folder / "cli.log"),
                                            digest(regular(root / "test/core/assets/tone.wav")))

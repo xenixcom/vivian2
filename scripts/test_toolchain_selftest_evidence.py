@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import toolchain_selftest_evidence as evidence
+# Keep the existing offline CI test entrypoint inclusive of diagnostic archive fixtures.
+from test_toolchain_system_health_evidence import HealthEvidenceTests
 
 SHA = "a" * 40
 

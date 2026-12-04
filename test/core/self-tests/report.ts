@@ -1,5 +1,6 @@
 export type Status='PASS'|'PASS_WITH_WARNING'|'FAIL'|'NOT_TESTED';
-export type Result={stage:string;name:string;status:Status;detail?:string;exitCode?:number;warnings?:string[];notTested?:string[];testStatus?:Status;cleanupStatus?:'PASS'|'FAIL';sessionStatus?:Status;coverage?:{requiredSteps:string[];completedSteps:string[];optionalNotTested:string[];missingRequired:string[]}};
+export type SystemHealthCoverage={capture:'OBSERVED'|'INCOMPLETE'|'UNAVAILABLE';hal:'INCOMPLETE'|'UNAVAILABLE';marker:'VALID'|'MISSING'|'INVALID'};
+export type Result={systemHealth?:SystemHealthCoverage;stage:string;name:string;status:Status;detail?:string;exitCode?:number;warnings?:string[];notTested?:string[];testStatus?:Status;cleanupStatus?:'PASS'|'FAIL';sessionStatus?:Status;coverage?:{requiredSteps:string[];completedSteps:string[];optionalNotTested:string[];missingRequired:string[]}};
 export function aggregate(results:Result[]):Status {
   if(results.some(r=>r.status==='FAIL'))return 'FAIL';
   if(!results.length||results.every(r=>r.status==='NOT_TESTED'))return 'NOT_TESTED';
@@ -42,6 +43,15 @@ function optionalNote(platform:string,line:string){
     '[NOT_TESTED] iOS output volume enforcement: not supported; diagnostic readback only'
   ].includes(line);
 }
+export function systemHealthCoverage(stdout:string):SystemHealthCoverage{
+  const lines=stdout.split(/\r?\n/).filter(l=>l.startsWith('[SYSTEM_HEALTH]'));
+  const unavailable={capture:'UNAVAILABLE',hal:'UNAVAILABLE'} as const;
+  if(!lines.length)return {...unavailable,marker:'MISSING'};
+  if(lines.length!==1)return {...unavailable,marker:'INVALID'};
+  const m=lines[0].match(/^\[SYSTEM_HEALTH\] capture=(OBSERVED|INCOMPLETE|UNAVAILABLE) hal=(INCOMPLETE|UNAVAILABLE)$/);
+  if(!m||(m[1]==='UNAVAILABLE'&&m[2]!=='UNAVAILABLE'))return {...unavailable,marker:'INVALID'};
+  return {capture:m[1] as SystemHealthCoverage['capture'],hal:m[2] as SystemHealthCoverage['hal'],marker:'VALID'};
+}
 export function strictIntegrationResult(platform:string,exitCode:number,stdout:string):Result{
   const result=integrationResult(platform,exitCode,stdout);
   const lines=stdout.split(/\r?\n/);
@@ -56,7 +66,7 @@ export function strictIntegrationResult(platform:string,exitCode:number,stdout:s
     if(lines.filter(l=>l===marker).length!==1)missing.push('Missing or duplicate completion: '+marker);
   const notes=result.notTested||[],optionalNotTested=notes.filter(l=>optionalNote(platform,l));
   for(const note of notes)if(!optionalNote(platform,note))missing.push('Unclassified missing capability: '+note);
-  return {...result,status:missing.length?'FAIL':result.status,coverage:{requiredSteps:required,completedSteps:completed,optionalNotTested,missingRequired:missing},detail:missing.length?missing.join('; '):result.detail};
+  return {...result,systemHealth:systemHealthCoverage(stdout),status:missing.length?'FAIL':result.status,coverage:{requiredSteps:required,completedSteps:completed,optionalNotTested,missingRequired:missing},detail:missing.length?missing.join('; '):result.detail};
 }
 export const requiredSystemHealthCore = ['System Health: deterministic diagnosis fixtures','System Health: observation contract fixtures','System Health: MiniTest capture contract fixtures'] as const;
 export function requiredCoverage(mode:'all'|'core'|'env',platform:string,results:Result[]){
