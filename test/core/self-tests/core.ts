@@ -10,9 +10,10 @@ import { configure, limit, clearReports } from '../session.ts';
 import { VERSION } from '../version.ts';
 import { audioChecks } from './audio.ts';
 import { runTests as systemHealthFixtures } from './system-health.mjs';
+import { runObservationTests } from './system-health-observation.mjs';
 import { pidChecks } from './pid.ts';
 import { powerChecks } from './power.ts';
-import { integrationResult, aggregate, strictIntegrationResult, requiredCoverage } from './report.ts';
+import { integrationResult, aggregate, strictIntegrationResult, requiredCoverage, requiredSystemHealthCore } from './report.ts';
 import { sourceIdentityFiles } from '../source-identity.ts';
 export type Check = (name:string, fn:()=>unknown|Promise<unknown>)=>Promise<void>;
 export async function core(check:Check, root:string){
@@ -141,19 +142,22 @@ export async function core(check:Check, root:string){
       assert.equal(strictIntegrationResult('android',0,text('android',android,['[NOT_TESTED] audio loopback missing'])).status,'FAIL');
       assert.equal(strictIntegrationResult('android',0,text('android',android).replace('[PASS] Standalone native test App installed','')).status,'FAIL');
       assert.equal(strictIntegrationResult('android',1,text('android',android)).status,'FAIL');
-      const c={stage:'CORE',name:'core',status:'PASS' as const},e={stage:'ENVIRONMENT',name:'env',status:'PASS' as const};
-      assert(requiredCoverage('core','android',[c]).requiredChecksPassed);
-      assert(requiredCoverage('all','both',[c,e,a,i]).requiredChecksPassed);
-      assert(!requiredCoverage('all','both',[c,e,a]).requiredChecksPassed);
-      assert(!requiredCoverage('all','android',[c,e,integrationResult('android',0,base('android').join('\n'))]).requiredChecksPassed);
-      assert(!requiredCoverage('all','android',[c,{...e,status:'NOT_TESTED'},a]).requiredChecksPassed);
-      assert(!requiredCoverage('all','android',[c,e,{...a,status:'FAIL'}]).requiredChecksPassed);
+      const c=requiredSystemHealthCore.map(name=>({stage:'CORE',name,status:'PASS' as const})),e={stage:'ENVIRONMENT',name:'env',status:'PASS' as const};
+      assert(!requiredCoverage('core','android',[c[0]]).requiredChecksPassed);
+      assert(!requiredCoverage('core','android',[...c,c[0]]).requiredChecksPassed);
+      assert(!requiredCoverage('core','android',[c[0],{...c[1],status:'PASS_WITH_WARNING'}]).requiredChecksPassed);
+      assert(requiredCoverage('core','android',c).requiredChecksPassed);
+      assert(requiredCoverage('all','both',[...c,e,a,i]).requiredChecksPassed);
+      assert(!requiredCoverage('all','both',[...c,e,a]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[...c,e,integrationResult('android',0,base('android').join('\n'))]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[...c,{...e,status:'NOT_TESTED'},a]).requiredChecksPassed);
+      assert(!requiredCoverage('all','android',[...c,e,{...a,status:'FAIL'}]).requiredChecksPassed);
       assert(!requiredCoverage('env','android',[]).requiredChecksPassed);
     });
     await check('Shared source identity inventory',()=>{
       assert.equal(new Set(sourceIdentityFiles).size,sourceIdentityFiles.length);
       for(const file of sourceIdentityFiles)assert(existsSync(join(root,file)),'Missing identity source '+file);
-      for(const file of ['core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs','core/system-health/diagnosis.mjs','core/assets/tone.wav','core/test-app/android/app/src/main/java/io/labx/minitools/probe/MainActivity.java','core/test-app/ios/App/AppDelegate.swift'])
+      for(const file of ['core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs','core/system-health/diagnosis.mjs','core/system-health/observation.mjs','core/assets/tone.wav','core/test-app/android/app/src/main/java/io/labx/minitools/probe/MainActivity.java','core/test-app/ios/App/AppDelegate.swift'])
         assert(sourceIdentityFiles.some(x=>x===file),'Missing required fingerprint '+file);
     });
     await pidChecks(check);
@@ -164,6 +168,12 @@ export async function core(check:Check, root:string){
       assert.equal(result.passed,45);
       assert.equal(new Set(result.tests).size,45);
       return '45 offline fixtures; no device or acceptance-policy changes';
+    });
+    await check('System Health: observation contract fixtures',()=>{
+      const result=runObservationTests();
+      assert.equal(result.passed,16);
+      assert.equal(new Set(result.tests).size,16);
+      return '16 offline fixtures; platform observations and coverage only';
     });
   }finally{rmSync(work,{recursive:true,force:true});}
 }

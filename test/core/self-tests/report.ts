@@ -58,6 +58,7 @@ export function strictIntegrationResult(platform:string,exitCode:number,stdout:s
   for(const note of notes)if(!optionalNote(platform,note))missing.push('Unclassified missing capability: '+note);
   return {...result,status:missing.length?'FAIL':result.status,coverage:{requiredSteps:required,completedSteps:completed,optionalNotTested,missingRequired:missing},detail:missing.length?missing.join('; '):result.detail};
 }
+export const requiredSystemHealthCore = ['System Health: deterministic diagnosis fixtures','System Health: observation contract fixtures'] as const;
 export function requiredCoverage(mode:'all'|'core'|'env',platform:string,results:Result[]){
   const stages=mode==='all'?['CORE','ENVIRONMENT','INTEGRATION']:mode==='core'?['CORE']:['ENVIRONMENT'];
   const targets=platform==='both'?['android','ios']:[platform];
@@ -65,6 +66,10 @@ export function requiredCoverage(mode:'all'|'core'|'env',platform:string,results
   for(const stage of stages){
     const rows=results.filter(r=>r.stage===stage);
     if(!rows.length)missingRequired.push('Missing stage: '+stage);
+    if(stage==='CORE')for(const name of requiredSystemHealthCore){
+      const matches=rows.filter(r=>r.name===name);
+      if(matches.length!==1||matches[0].status!=='PASS')missingRequired.push('Missing, duplicate or failed diagnostic CORE check: '+name);
+    }
     if(stage==='INTEGRATION')for(const target of targets){
       const matches=rows.filter(r=>r.name===target);
       if(matches.length!==1)missingRequired.push('Missing or duplicate integration: '+target);
