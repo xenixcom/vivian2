@@ -20,7 +20,7 @@ function fixture(warning=false){
   const report={schemaVersion:2,version:VERSION,mode:'all',host:'linux',platform:'android',exitCode:0,sha256:hashes,
     config:{platform:'android',fast:false,verbose:false,testsDir:'demos/'},results,
     requiredCoverage:requiredCoverage('all','android',results),status:aggregate(results),
-    stages:{core:'PASS',environment:'PASS',integration:results[4].status}};
+    stages:{core:'PASS',environment:'PASS',integration:results.find(r=>r.stage==='INTEGRATION').status}};
   return {report,stdout};
 }
 const check=(f,host='linux',target='android',rc=0)=>verify(f.report,f.stdout,host,target,hashes,rc);
@@ -30,7 +30,7 @@ for(const [name,change] of [
   ['wrong host',f=>f.report.host='darwin'],['wrong target',f=>f.report.platform='ios'],
   ['wrong source',f=>f.report.sha256={}],['wrong mode',f=>f.report.mode='core'],
   ['required missing',f=>f.report.requiredCoverage.requiredChecksPassed=false],
-  ['duplicate integration',f=>f.report.results.push(f.report.results[4])],
+  ['duplicate integration',f=>f.report.results.push(f.report.results.find(r=>r.stage==='INTEGRATION'))],
   ['cleanup failed',f=>f.stdout=f.stdout.replace('[CLEANUP] platform=android status=PASS','[CLEANUP] platform=android status=FAIL')],
   ['missing demo',f=>f.stdout=f.stdout.replace('[SELF_TEST_STEP] audio-loopback:10','')],
   ['unclassified optional',f=>f.stdout+='\n[NOT_TESTED] unknown'],
@@ -55,3 +55,13 @@ test('missing and duplicate diagnostic summary are explicit',()=>{
   assert.throws(()=>check({...f,stdout:f.stdout+'\n'+line}));
 });
 test('nonzero child exit rejected',()=>assert.throws(()=>check(fixture(),'linux','android',1)));
+test('every required diagnostic CORE check is independently enforced',()=>{
+  for(const name of requiredSystemHealthCore){
+    const f=fixture();
+    f.report.results=f.report.results.filter(r=>!(r.stage==='CORE'&&r.name===name));
+    f.stdout=f.stdout.replace('[SELF_TEST] [CORE] PASS '+name+'\n','');
+    f.report.requiredCoverage=requiredCoverage('all','android',f.report.results);
+    assert.equal(f.report.requiredCoverage.requiredChecksPassed,false);
+    assert.throws(()=>check(f));
+  }
+});
