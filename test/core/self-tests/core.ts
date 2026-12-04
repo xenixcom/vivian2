@@ -144,9 +144,11 @@ export async function core(check:Check, root:string){
       assert.equal(strictIntegrationResult('android',0,text('android',android).replace('[PASS] Standalone native test App installed','')).status,'FAIL');
       assert.equal(strictIntegrationResult('android',1,text('android',android)).status,'FAIL');
       const c=requiredSystemHealthCore.map(name=>({stage:'CORE',name,status:'PASS' as const})),e={stage:'ENVIRONMENT',name:'env',status:'PASS' as const};
-      assert(!requiredCoverage('core','android',[c[0]]).requiredChecksPassed);
-      assert(!requiredCoverage('core','android',[...c,c[0]]).requiredChecksPassed);
-      assert(!requiredCoverage('core','android',[c[0],{...c[1],status:'PASS_WITH_WARNING'}]).requiredChecksPassed);
+      for(const [index,row] of c.entries()){
+        assert(!requiredCoverage('core','android',c.filter((_,i)=>i!==index)).requiredChecksPassed);
+        assert(!requiredCoverage('core','android',[...c,row]).requiredChecksPassed);
+        assert(!requiredCoverage('core','android',c.map((x,i)=>i===index?{...x,status:'PASS_WITH_WARNING'}:x)).requiredChecksPassed);
+      }
       assert(requiredCoverage('core','android',c).requiredChecksPassed);
       assert(requiredCoverage('all','both',[...c,e,a,i]).requiredChecksPassed);
       assert(!requiredCoverage('all','both',[...c,e,a]).requiredChecksPassed);
