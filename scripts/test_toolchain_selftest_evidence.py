@@ -15,6 +15,7 @@ import toolchain_selftest_evidence as evidence
 # Keep the existing offline CI test entrypoint inclusive of diagnostic archive fixtures.
 from test_toolchain_system_health_evidence import HealthEvidenceTests, CLI
 from test_toolchain_a01_health_evidence import A01HealthEvidenceTests
+from test_toolchain_delivery_cli import DeliveryCLITests
 
 SHA = "a" * 40
 
