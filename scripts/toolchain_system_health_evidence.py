@@ -61,7 +61,17 @@ def summary(cli):
     return {"capture": m[1], "hal": m[2]}
 
 
-def validate(folder, sha, host, target, marker, reference_hash):
+def acoustic_status(cli):
+    matches = [status for line in cli.decode("utf-8").splitlines()
+               for text, status in (("[PASS] Audio loopback", "PASS"),
+                                    ("[PASS+WARNING] Audio loopback (details in run.log)", "PASS_WITH_WARNING"),
+                                    ("[FAIL] Audio loopback (WAV archived for inspection)", "FAIL"))
+               if line == text]
+    require(len(matches) == 1)
+    return matches[0]
+
+
+def validate(folder, sha, host, target, marker, reference_hash, original_status):
     check_directory(folder)
     require(set(p.name for p in folder.iterdir()) == set(CAPS))
     data = {name: read(folder / name, cap) for name, cap in CAPS.items()}
@@ -72,7 +82,7 @@ def validate(folder, sha, host, target, marker, reference_hash):
     require(all(UUID.fullmatch(scope[k]) for k in ("sessionId", "captureId", "bootId")))
     require(HASH.fullmatch(d["ownerFingerprint"]) and d["ownerBinding"] ==
             ("GUEST_BOOT_ID" if target == "android" else "SIMULATOR_OWNER_MARKER"))
-    require(d["originalTestResult"] in ("PASS", "PASS_WITH_WARNING", "FAIL"))
+    require(d["originalTestResult"] == original_status and original_status in ("PASS", "PASS_WITH_WARNING", "FAIL"))
     require(d["pcm"]["scope"] == scope and d["pcm"]["originalTestResult"] == d["originalTestResult"])
     require(d["referenceSha256"] == reference_hash and HASH.fullmatch(reference_hash))
     require(not {"decision", "action", "retry", "exitCode"} & d.keys())
@@ -101,7 +111,7 @@ def collect(parent, before, destination, sha, host, target, cli, reference_hash)
     require(len(added) == 1)
     name = next(iter(added))
     require(name.startswith("system-health-") and UUID.fullmatch(name[len("system-health-"):]))
-    d, data = validate(parent / name, sha, host, target, marker, reference_hash)
+    d, data = validate(parent / name, sha, host, target, marker, reference_hash, acoustic_status(cli))
     require(name == "system-health-" + d["scope"]["sessionId"])
     destination.mkdir(mode=0o700)
     for name, raw in data.items():
@@ -134,7 +144,7 @@ def archive(agent, folder, sha, host, target, cli, reference_hash):
     if marker is None or marker["capture"] == "UNAVAILABLE":
         require(not folder.exists() and not folder.is_symlink())
         return "UNAVAILABLE"
-    d, data = validate(folder, sha, host, target, marker, reference_hash)
+    d, data = validate(folder, sha, host, target, marker, reference_hash, acoustic_status(cli))
     files = []
     for name, raw in data.items():
         parts = []

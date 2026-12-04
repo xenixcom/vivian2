@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import toolchain_system_health_evidence as health
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ".remote-session/evidence/self-test"
@@ -78,6 +79,7 @@ def collect(target, root, folder):
         log = root / "test/reports" / target / "run.log"
         # Disposable stage only: never destroy or mistake a previous run.log for new evidence.
         require(not log.exists() and not log.is_symlink())
+        health_before = health.inventory(log.parent)
         env = {k: v for k, v in os.environ.items() if k not in
                ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT", "GH_ENTERPRISE_TOKEN", "VIVIAN_TEST_TARGET")}
         cfg = subprocess.run(["node", "test/run.ts", "config"], cwd=root, env=env,
@@ -87,6 +89,14 @@ def collect(target, root, folder):
         with (folder / "cli.log").open("xb") as out, (folder / "stderr.log").open("xb") as err:
             rc = subprocess.run(["./run", "test", "self", "test", target], cwd=root,
                                 env=env, stdout=out, stderr=err, check=False).returncode
+        # Diagnostic delivery is independent of the original functional verdict.
+        try:
+            health_status = health.collect(log.parent, health_before, folder / "system-health",
+                                           sha, host, target, regular(folder / "cli.log"),
+                                           digest(regular(root / "test/core/assets/tone.wav")))
+        except Exception:
+            health_status = "INCOMPLETE"
+        print("SELFTEST_HEALTH_COLLECTION " + health_status, flush=True)
         fresh = copy_new_report(before, reports(root), folder)
         if log.exists() or log.is_symlink():
             (folder / "run.log").write_bytes(regular(log))
@@ -195,7 +205,18 @@ def main():
             complete, status = archive(agent, folder_path(), os.environ["GITHUB_SHA"],
                                        sys.platform, target)
             print("SELFTEST_ARCHIVE_READBACK " + ("PASS" if complete else "INCOMPLETE"))
-            return 0 if complete and status in ("PASS", "PASS_WITH_WARNING") else 1
+            delivery = "INCOMPLETE"
+            if complete:
+                try:
+                    delivery = health.archive(agent, folder_path() / "system-health",
+                                              os.environ["GITHUB_SHA"], sys.platform, target,
+                                              regular(folder_path() / "cli.log"),
+                                              digest(regular(ROOT / "test/core/assets/tone.wav")))
+                except Exception:
+                    pass
+            print("SELFTEST_HEALTH_DELIVERY " + delivery, flush=True)
+            # Independent evidence-delivery gate, not a change to the test verdict.
+            return 0 if complete and status in ("PASS", "PASS_WITH_WARNING") and delivery == "COMPLETE" else 1
     except Exception:
         pass
     print("SELFTEST_EVIDENCE FAIL")
