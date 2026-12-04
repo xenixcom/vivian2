@@ -88,6 +88,11 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y pulseaudio pulseaudio-utils xvfb
+          if pulseaudio --check; then
+            echo 'VALIDATION_PA_STARTED=false' >> "$GITHUB_ENV"
+          else
+            echo 'VALIDATION_PA_STARTED=true' >> "$GITHUB_ENV"
+          fi
           pulseaudio --start --exit-idle-time=-1
           pactl info
           dpkg-query -W libpulse0 pulseaudio
@@ -134,6 +139,8 @@ jobs:
           npm ci --prefix test
           printf '%s\n' '{"platform":"android","polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120},"app.start":{"android":120}}}}' > test/test.config.local.json
           node test/run.ts config check
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline android
       - name: Independent full Self-Test
         id: selftest
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-selftest' }}
@@ -162,6 +169,7 @@ jobs:
           if check.devices() or check.modules():
               raise SystemExit("SELFTEST_CLEANUP resources remain")
           PY
+          python3 scripts/toolchain_validation_cleanup.py verify android
           echo 'SELFTEST_CLEANUP PASS'
       - name: Archive Self-Test evidence privately
         id: selftest_archive
@@ -178,3 +186,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(2))'
+      - name: Verify final resources before audio teardown
+        if: ${{ always() && (steps.selftest.outcome == 'success' || steps.selftest.outcome == 'failure' || steps.repeat.outcome == 'success' || steps.repeat.outcome == 'failure') }}
+        run: |
+          python3 scripts/toolchain_validation_cleanup.py verify android
+          if [ "${VALIDATION_PA_STARTED:-false}" = true ]; then
+            pulseaudio --kill
+            if pulseaudio --check; then
+              echo 'VALIDATION_PA_TEARDOWN FAIL'
+              exit 1
+            fi
+            echo 'VALIDATION_PA_TEARDOWN PASS'
+          else
+            echo 'VALIDATION_PA_TEARDOWN preexisting daemon preserved'
+          fi

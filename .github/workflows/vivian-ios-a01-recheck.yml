@@ -93,6 +93,8 @@ jobs:
         run: |
           test ! -e test/test.config.local.json
           printf '%s\n' '{"fast":false,"verbose":false,"timeouts":{"commands":{"platform.ready":{"ios":420}}}}' > test/test.config.local.json
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline ios
       - name: Independent full Self-Test
         id: selftest
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest' }}
@@ -116,6 +118,7 @@ jobs:
           if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
               raise SystemExit("SELFTEST_CLEANUP registry not empty")
           PY
+          python3 scripts/toolchain_validation_cleanup.py verify ios
           echo 'SELFTEST_CLEANUP PASS'
       - name: Archive Self-Test evidence privately
         id: selftest_archive
@@ -182,6 +185,9 @@ jobs:
       - name: Confirm no retained toolkit simulator
         if: always() && steps.a01.outcome != 'skipped'
         run: node test/run.ts devices clear all
+      - name: Verify final A-01 resources
+        if: ${{ always() && (steps.a01.outcome == 'success' || steps.a01.outcome == 'failure') }}
+        run: python3 scripts/toolchain_validation_cleanup.py verify ios
       - name: Summarize execution
         if: always()
         run: |

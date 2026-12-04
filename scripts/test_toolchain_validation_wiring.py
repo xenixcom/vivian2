@@ -3,6 +3,12 @@ from pathlib import Path
 import subprocess
 import unittest
 import re
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import toolchain_validation_cleanup as resources
+from unittest.mock import patch
+import tempfile
+import json
 
 ROOT = Path(__file__).resolve().parents[1] / ".github/workflows"
 WORKFLOWS = {
@@ -60,7 +66,8 @@ class Wiring(unittest.TestCase):
             self.assertIn("refs/heads/validation/toolchain-" + platform + "-a01", a01)
             self.assertNotIn("refs/heads/validation/toolchain-" + platform + "-selftest", a01)
             self.assertIn(entry, a01)
-            self.assertLess(text.index("Verify private A-01 evidence destination"), text.index("Independent full Self-Test") if "linux" not in platform else text.index("Independent full Self-Test")) if "linux" not in platform else self.assertLess(text.index("Verify private evidence destination"), text.index("Independent full Self-Test"))
+            preflight = "Verify private A-01 evidence destination" if platform == "macos-android" else "Verify private evidence destination"
+            self.assertLess(text.index(preflight), text.index("Independent full Self-Test"))
             self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', text)
 
     def test_ios_optional_summary_does_not_change_verdict(self):
@@ -69,6 +76,30 @@ class Wiring(unittest.TestCase):
         self.assertIn("evidence_summary(diagnostic)", body)
         self.assertIn("IOS_STOP_EVIDENCE_STATUS", body)
         self.assertIn("sys.exit(0 if rc==0 and api and cleanup else 1)", body)
+
+    def test_resource_checks_and_teardown(self):
+        for platform, filename in WORKFLOWS.items():
+            text = (ROOT / filename).read_text()
+            target = "ios" if platform.endswith("ios") else "android"
+            self.assertIn("toolchain_validation_cleanup.py baseline " + target, text)
+            self.assertIn("toolchain_validation_cleanup.py verify " + target, block(text, "Confirm Self-Test cleanup"))
+            if platform == "linux-android":
+                final = block(text, "Verify final resources before audio teardown")
+                self.assertLess(final.index("toolchain_validation_cleanup.py verify"), final.index("pulseaudio --kill"))
+                self.assertIn("VALIDATION_PA_STARTED", final)
+            else:
+                self.assertIn("toolchain_validation_cleanup.py verify " + target, block(text, "Verify final A-01 resources"))
+
+    def test_resource_probe_rejects_running_devices_and_bad_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(resources, "ROOT", Path(tmp)):
+            for data in ("", "List of devices attached\nemulator-5554 offline", "List of devices attached\nphysical device"):
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    resources.snapshot("darwin", "android", lambda *args: data)
+            for state in ("Booted", "Booting", "Shutting Down"):
+                with self.subTest(state=state), self.assertRaises(ValueError):
+                    resources.snapshot("darwin", "ios", lambda *args: json.dumps({"devices":{"iOS":[{"state":state}]}}))
+            result = resources.snapshot("darwin", "ios", lambda *args: json.dumps({"devices":{"iOS":[{"state":"Shutdown"}]}}) if args[0]=="xcrun" else "BlackHole 2ch")
+            self.assertEqual(result, {"routes":["BlackHole 2ch","BlackHole 2ch"]})
 
     def test_shell_blocks_parse(self):
         for filename in WORKFLOWS.values():

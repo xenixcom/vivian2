@@ -147,6 +147,8 @@ jobs:
         run: |
           cd test
           node --experimental-strip-types run.ts self test env android --verbose
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline android
       - name: Independent full Self-Test
         id: selftest
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-android-selftest' }}
@@ -170,6 +172,7 @@ jobs:
           if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
               raise SystemExit("SELFTEST_CLEANUP registry not empty")
           PY
+          python3 scripts/toolchain_validation_cleanup.py verify android
           echo 'SELFTEST_CLEANUP PASS'
       - name: Archive Self-Test evidence privately
         id: selftest_archive
@@ -205,6 +208,9 @@ jobs:
         run: |
           cd test
           node --experimental-strip-types run.ts devices clear all
+      - name: Verify final A-01 resources
+        if: ${{ always() && (steps.a01.outcome == 'success' || steps.a01.outcome == 'failure') }}
+        run: python3 scripts/toolchain_validation_cleanup.py verify android
       - name: Session summary
         if: always()
         run: |
