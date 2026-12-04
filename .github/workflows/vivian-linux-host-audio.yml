@@ -115,6 +115,8 @@ jobs:
         run: |
           node --experimental-strip-types --test scripts/test_toolchain_selftest_verifier.mjs
           python3 -m unittest discover -s scripts -p 'test_toolchain_selftest_evidence.py'
+      - name: Controlled validation wiring offline checks
+        run: python3 -m unittest discover -s scripts -p 'test_toolchain_validation_wiring.py'
       - name: Prepare PulseAudio
         id: pulse
         run: |

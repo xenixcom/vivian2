@@ -1,7 +1,7 @@
 name: Vivian Linux CLI retained-session regression
 on:
   push:
-    branches: [experiment/linux-host-audio]
+    branches: [validation/toolchain-linux-android-selftest, validation/toolchain-linux-android-a01]
     paths: ['.github/workflows/vivian-linux-fast-regression.yml']
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   fast:
-    if: ${{ github.event.repository.private == false }}
+    if: ${{ github.event.repository.private == false && ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-selftest') || ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-a01'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -23,6 +23,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check public source policy
+        run: python3 scripts/public_guard.py
+      - name: Verify checkout identity
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -130,11 +134,47 @@ jobs:
           npm ci --prefix test
           printf '%s\n' '{"platform":"android","polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120},"app.start":{"android":120}}}}' > test/test.config.local.json
           node test/run.ts config check
+      - name: Independent full Self-Test
+        id: selftest
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-selftest' }}
+        run: python3 scripts/toolchain_selftest_evidence.py run android
+      - name: Confirm Self-Test cleanup
+        id: selftest_cleanup
+        if: ${{ always() && (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/vivian-selftest-evidence"
+          test -d "$evidence"
+          set +e
+          node test/run.ts devices clear all >> "$evidence/stderr.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("test/.minitools-devices.json")
+          if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
+              raise SystemExit("SELFTEST_CLEANUP registry not empty")
+          PY
+          PYTHONPATH=scripts python3 - <<'PY'
+          import linux_fast_regression as check
+          if check.devices() or check.modules():
+              raise SystemExit("SELFTEST_CLEANUP resources remain")
+          PY
+          echo 'SELFTEST_CLEANUP PASS'
+      - name: Archive Self-Test evidence privately
+        id: selftest_archive
+        if: ${{ always() && (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: python3 scripts/toolchain_selftest_evidence.py archive android
       - name: Two independent CLI sessions on one emulator
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-a01') }}
         id: repeat
         run: python3 scripts/linux_fast_regression.py
       - name: Archive each round privately
-        if: always() && steps.repeat.outcome != 'skipped'
+        if: ${{ always() && ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-a01')) && steps.repeat.outcome != 'skipped' && steps.repeat.outcome != 'cancelled' }}
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(2))'

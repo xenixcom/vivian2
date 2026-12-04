@@ -5,7 +5,8 @@ on:
   push:
     branches:
       - dev/remote-session-audio-control
-      - experiment/linux-host-audio
+      - validation/toolchain-macos-ios-selftest
+      - validation/toolchain-macos-ios-a01
     paths:
       - .github/workflows/vivian-ios-a01-recheck.yml
 
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   ios-a01:
-    if: ${{ github.event.repository.private == false }}
+    if: ${{ github.event.repository.private == false && ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest') || ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-a01') || (github.event_name == 'push' && github.ref == 'refs/heads/dev/remote-session-audio-control') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev/remote-session-audio-control' || github.ref == 'refs/heads/experiment/linux-host-audio')))) }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -22,6 +23,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify checkout identity
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check public source policy
         run: python3 scripts/public_guard.py
       - name: Verify private evidence destination
@@ -43,6 +46,7 @@ jobs:
           npm ci
           npm ci --prefix test
       - name: Offline core regression
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-a01') || (github.event_name == 'push' && github.ref == 'refs/heads/dev/remote-session-audio-control') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev/remote-session-audio-control' || github.ref == 'refs/heads/experiment/linux-host-audio')) }}
         run: node test/run.ts self test core
       - name: Select available iPhone simulator
         run: |
@@ -81,9 +85,46 @@ jobs:
           echo '::error::BlackHole unavailable; A-01 NOT_TESTED'
           exit 1
       - name: Verify read-only MiniTools iOS environment
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-a01') || (github.event_name == 'push' && github.ref == 'refs/heads/dev/remote-session-audio-control') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev/remote-session-audio-control' || github.ref == 'refs/heads/experiment/linux-host-audio')) }}
         id: env
         run: node --experimental-strip-types test/run.ts self test env ios --verbose
+      - name: Configure independent iOS Self-Test
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest' }}
+        run: |
+          test ! -e test/test.config.local.json
+          printf '%s\n' '{"fast":false,"verbose":false,"timeouts":{"commands":{"platform.ready":{"ios":420}}}}' > test/test.config.local.json
+      - name: Independent full Self-Test
+        id: selftest
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest' }}
+        run: python3 scripts/toolchain_selftest_evidence.py run ios
+      - name: Confirm Self-Test cleanup
+        id: selftest_cleanup
+        if: ${{ always() && (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/vivian-selftest-evidence"
+          test -d "$evidence"
+          set +e
+          node test/run.ts devices clear all >> "$evidence/stderr.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("test/.minitools-devices.json")
+          if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
+              raise SystemExit("SELFTEST_CLEANUP registry not empty")
+          PY
+          echo 'SELFTEST_CLEANUP PASS'
+      - name: Archive Self-Test evidence privately
+        id: selftest_archive
+        if: ${{ always() && (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: python3 scripts/toolchain_selftest_evidence.py archive ios
       - name: Execute unchanged Vivian A-01 on iOS
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-ios-a01') || (github.event_name == 'push' && github.ref == 'refs/heads/dev/remote-session-audio-control') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev/remote-session-audio-control' || github.ref == 'refs/heads/experiment/linux-host-audio')) }}
         id: a01
         run: |
           set -euo pipefail
@@ -111,6 +152,8 @@ jobs:
           done
           python3 - "$evidence/run.log" "$rc" <<'PY'
           import pathlib,re,sys
+          sys.path.insert(0, "scripts")
+          from ios_stop_evidence_xcrun import evidence_summary
           log=pathlib.Path(sys.argv[1]).read_text(errors='replace')
           rc=int(sys.argv[2])
           api='[A-01] checkpoint=assertions_passed' in log
@@ -126,6 +169,8 @@ jobs:
               print("IOS_STOP_EVIDENCE RETAINED")
           else:
               print("IOS_STOP_EVIDENCE UNAVAILABLE")
+          for key, value in evidence_summary(diagnostic).items():
+              print("IOS_STOP_EVIDENCE_STATUS", key, value)
           sys.exit(0 if rc==0 and api and cleanup else 1)
           PY
       - name: Archive iOS A-01 evidence privately
