@@ -111,6 +111,10 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_android_a01_report.py'
           python3 -m unittest discover -s scripts -p 'test_android_a01_workflow_safety.py'
+      - name: Self-Test private evidence offline checks (no emulator)
+        run: |
+          node --experimental-strip-types --test scripts/test_toolchain_selftest_verifier.mjs
+          python3 -m unittest discover -s scripts -p 'test_toolchain_selftest_evidence.py'
       - name: Prepare PulseAudio
         id: pulse
         run: |
