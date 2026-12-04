@@ -6,9 +6,29 @@ import re
 import sys
 
 
+def launch_observation(log):
+    """Classify only the exact A-01 launch command response; not a verdict."""
+    trace = re.compile(r"^\+ adb -s emulator-[0-9]+ shell am start -W -n io\.labx\.vivian/\.MainActivity[ \t]*$")
+    lines = log.splitlines()
+    starts = [i for i, line in enumerate(lines) if trace.fullmatch(line)]
+    if len(starts) != 1:
+        return "ambiguous" if starts else "not_observed"
+    statuses = []
+    for line in lines[starts[0] + 1:]:
+        if line.startswith(("+ ", "[")):
+            break
+        match = re.fullmatch(r"Status:[ \t]*(.+?)[ \t]*", line)
+        if match:
+            statuses.append(match.group(1))
+    if len(statuses) != 1:
+        return "ambiguous" if statuses else "not_observed"
+    return statuses[0] if statuses[0] in {"ok", "timeout"} else "other"
+
+
 def summarize(output: bytes, run_log: bytes, child_exit: int):
     text = output.decode("utf-8", errors="replace")
-    log = run_log.decode("utf-8", errors="replace")
+    # Appended device diagnostics are not harness checkpoints.
+    log = run_log.decode("utf-8", errors="replace").split("\n[PRIVATE_DIAG] launch diagnostics (best effort)\n", 1)[0]
     combined = text + "\n" + log
     def exact(pattern):
         matches = re.findall(pattern, combined, re.MULTILINE)
@@ -75,6 +95,10 @@ def summarize(output: bytes, run_log: bytes, child_exit: int):
         "cleanup_result": cleanup, "session_result": session,
         "known_failure_flags": flags,
         "last_checkpoint": last_checkpoint,
+        "am_start_reported_status": launch_observation(log),
+        "app_start_returned": "app_start_returned" in checkpoints,
+        "app_pid_verified": "app_pid_verified" in checkpoints,
+        "app_ready_received": "ready_received" in checkpoints,
         "known_assertion_flags": assertion_codes,
         "reported_exit_codes": exit_codes,
         "timeout_like_exit_142": timeout_like_142,

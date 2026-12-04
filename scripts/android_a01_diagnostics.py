@@ -58,11 +58,28 @@ def snapshot(serial, commands, limit=MAX_PRIVATE, env=None):
         try:
             proc = subprocess.run(["adb", "-s", serial, *args], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=5, check=False, env=env)
-            raw = proc.stdout[:128 * 1024]
-            header = f"\n[PRIVATE_DIAG] {name} exit={proc.returncode} bytes={len(raw)}\n".encode()
+            source = proc.stdout
+            selection = "tail" if name == "recent_logcat" else "head"
+            remaining = max(0, limit - len(result))
+            size = min(len(source), 128 * 1024, remaining)
+            while True:
+                header = (f"\n[PRIVATE_DIAG] {name} exit={proc.returncode} "
+                          f"source_bytes={len(source)} stored_bytes={size} "
+                          f"selection={selection} truncated={str(size < len(source)).lower()}\n").encode()
+                if len(header) + size <= remaining:
+                    break
+                if size == 0:
+                    header = b""
+                    break
+                size = max(0, min(size - 1, remaining - len(header)))
+            if not header:
+                break
+            raw = (source[-size:] if selection == "tail" else source[:size]) if size else b""
         except (OSError, subprocess.TimeoutExpired):
             header, raw = f"\n[PRIVATE_DIAG] {name} unavailable\n".encode(), b""
-        result.extend((header + raw)[:max(0, limit - len(result))])
+            if len(header) > max(0, limit - len(result)):
+                break
+        result.extend(header + raw)
         if len(result) >= limit:
             break
     return bytes(result)

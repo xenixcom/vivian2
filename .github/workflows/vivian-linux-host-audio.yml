@@ -107,6 +107,10 @@ jobs:
           done
       - name: iOS diagnostic adapter offline checks (no simulator)
         run: python3 scripts/ios_stop_evidence_xcrun.py --self-test
+      - name: Android launch evidence offline checks (no emulator)
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_android_a01_report.py'
+          python3 -m unittest discover -s scripts -p 'test_android_a01_workflow_safety.py'
       - name: Prepare PulseAudio
         id: pulse
         run: |

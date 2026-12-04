@@ -95,9 +95,38 @@ class LaunchDiagnostics(unittest.TestCase):
         with patch.object(diag.subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], 0, b"x" * 10000)
             result = diag.snapshot("emulator-5554", [("sample", ["shell", "dumpsys", "activity"])], 200)
-            self.assertEqual(len(result), 200)
+            self.assertLessEqual(len(result), 200)
+            _, header, raw = result.split(b"\n", 2)
+            self.assertIn(b"source_bytes=10000", header)
+            self.assertIn(f"stored_bytes={len(raw)} ".encode(), header)
+            self.assertIn(b"selection=head truncated=true", header)
+            self.assertTrue(raw and raw == b"x" * len(raw))
             self.assertEqual(run.call_args.args[0], ["adb", "-s", "emulator-5554", "shell", "dumpsys", "activity"])
             self.assertEqual(diag.snapshot("unknown", [], 200), b"")
+
+    def test_recent_logcat_retains_tail_with_explicit_truncation(self):
+        source = b"OLD_START\n" + b"x" * (140 * 1024) + b"\nLATEST_END"
+        with patch.object(diag.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, source)):
+            result = diag.snapshot("emulator-5554", [("recent_logcat", ["logcat", "-d"])])
+            _, header, raw = result.split(b"\n", 2)
+            self.assertEqual(len(raw), 128 * 1024)
+            self.assertEqual(raw, source[-128 * 1024:])
+            self.assertIn(f"source_bytes={len(source)} ".encode(), header)
+            self.assertIn(b"stored_bytes=131072 selection=tail truncated=true", header)
+            self.assertNotIn(b"OLD_START", raw)
+            self.assertTrue(raw.endswith(b"LATEST_END"))
+            small = diag.snapshot("emulator-5554", [("recent_logcat", ["logcat", "-d"])], 200)
+            _, header, raw = small.split(b"\n", 2)
+            self.assertLessEqual(len(small), 200)
+            self.assertIn(f"stored_bytes={len(raw)} ".encode(), header)
+            self.assertTrue(raw.endswith(b"LATEST_END"))
+            self.assertEqual(diag.snapshot("emulator-5554", [("recent_logcat", ["logcat", "-d"])], 1), b"")
+
+    def test_untruncated_snapshot_reports_exact_size(self):
+        with patch.object(diag.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"short")):
+            result = diag.snapshot("emulator-5554", [("recent_logcat", ["logcat", "-d"])])
+            self.assertIn(b"source_bytes=5 stored_bytes=5 selection=tail truncated=false", result)
+            self.assertTrue(result.endswith(b"short"))
 
     def test_workflow_wires_private_diagnostics_before_reporter(self):
         source = WORKFLOW.read_text()

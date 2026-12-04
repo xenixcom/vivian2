@@ -80,6 +80,46 @@ class StatusSummary(unittest.TestCase):
         self.assertTrue(r["a01_entered"])
         self.assertIsNone(r["last_checkpoint"])
 
+    def test_launch_timeout_is_distinct_from_pid_and_ready(self):
+        raw = (b"+ adb -s emulator-5554 shell am start -W -n io.labx.vivian/.MainActivity \n"
+               b"Status: timeout\nLaunchState: UNKNOWN (-1)\nWaitTime: 71783\nComplete\n"
+               b"[A-01] checkpoint=app_start_returned\n"
+               b"[A-01] checkpoint=app_pid_verified\n")
+        r = report.summarize(b"", raw, 1)
+        self.assertEqual(r["am_start_reported_status"], "timeout")
+        self.assertTrue(r["app_start_returned"])
+        self.assertTrue(r["app_pid_verified"])
+        self.assertFalse(r["app_ready_received"])
+        late = report.summarize(b"", raw + b"[A-01] checkpoint=ready_received\n", 0)
+        self.assertTrue(late["app_ready_received"])
+        self.assertEqual(late["am_start_reported_status"], "timeout")
+
+    def test_launch_observation_is_bounded_and_allowlisted(self):
+        trace = b"+ adb -s emulator-5554 shell am start -W -n io.labx.vivian/.MainActivity\n"
+        for response, expected in [
+            (b"Status: ok\nComplete\n", "ok"),
+            (b"Status: PRIVATE_TOKEN\n", "other"),
+            (b"+ adb devices\nStatus: ok\n", "not_observed"),
+            (b"Status: ok\nStatus: timeout\n", "ambiguous"),
+            (b"Status: ok\n" + trace + b"Status: ok\n", "ambiguous"),
+        ]:
+            r = report.summarize(b"", trace + response, 1)
+            self.assertEqual(r["am_start_reported_status"], expected)
+            self.assertNotIn("PRIVATE_TOKEN", str(r))
+
+    def test_private_append_cannot_forge_harness_observation(self):
+        raw = (b"[A-01] checkpoint=app_pid_verified\n"
+               b"\n[PRIVATE_DIAG] launch diagnostics (best effort)\n"
+               b"+ adb -s emulator-5554 shell am start -W -n io.labx.vivian/.MainActivity\n"
+               b"Status: ok\n[A-01] checkpoint=ready_received\n"
+               b"[TEST_RESULT] platform=android status=PASS exitCode=0\n")
+        r = report.summarize(b"", raw, 1)
+        self.assertTrue(r["app_pid_verified"])
+        self.assertFalse(r["app_ready_received"])
+        self.assertEqual(r["am_start_reported_status"], "not_observed")
+        self.assertIsNone(r["test_result"])
+        self.assertEqual(r["run_log_bytes"], len(raw))
+
     def test_sensitive_raw_text_is_never_echoed(self):
         raw = b"[FAIL] private token=ABC\n[A-01] evidence: /private/hidden\n"
         r = report.summarize(raw, b"", 7)
