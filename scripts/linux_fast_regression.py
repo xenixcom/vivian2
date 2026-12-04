@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from android_deployment_verdict import installed_base_path
+import toolchain_a01_health_evidence as health
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "test/reports/android"
@@ -61,6 +62,10 @@ def trial(number):
     folder.mkdir(mode=0o700)
     BASE.mkdir(parents=True, exist_ok=True)
     before = {p.name for p in BASE.glob("a01-*")}
+    try:
+        health_before = health.inventory(BASE)
+    except Exception:
+        health_before = None
     (BASE / "run.log").unlink(missing_ok=True)
     cli = folder / "cli.log"
     rc = None
@@ -77,6 +82,11 @@ def trial(number):
         added = [p for p in BASE.glob("a01-*") if p.name not in before]
         for p in added:
             shutil.move(str(p), folder / p.name)
+        try:
+            health_status = health.stage(BASE, health_before, folder / "system-health")
+        except Exception:
+            health_status = "INCOMPLETE"
+        print("A01_HEALTH_COLLECTION", number, health_status, flush=True)
     log = (folder / "run.log").read_text(errors="replace")
     reports = list(folder.glob("a01-*"))
     api = len(reports) == 1 and "[A-01] checkpoint=assertions_passed" in log

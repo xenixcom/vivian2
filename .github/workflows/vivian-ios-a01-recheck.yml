@@ -140,6 +140,7 @@ jobs:
           import json, pathlib, sys
           pathlib.Path("test/test.config.local.json").write_text(json.dumps({"tools":{"xcrun":sys.argv[1]},"timeouts":{"commands":{"platform.ready":{"ios":420}}}}))
           PY
+          python3 scripts/toolchain_a01_health_evidence.py snapshot ios || true
           set +e
           VIVIAN_IOS_STOP_EVIDENCE="$RUNNER_TEMP/ios-stop-evidence.jsonl" ./run test ios --test A-01 > "$RUNNER_TEMP/ios-cli.log" 2>&1
           rc=$?
@@ -182,6 +183,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(1))'
+      - name: Archive independent A01 System Health evidence privately
+        if: always() && steps.a01.outcome != 'skipped' && steps.a01.outcome != 'cancelled'
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          A01_ORIGINAL_ARCHIVE: ${{ steps.archive.outcome }}
+        run: python3 scripts/toolchain_a01_health_evidence.py deliver ios ios
       - name: Confirm no retained toolkit simulator
         if: always() && steps.a01.outcome != 'skipped'
         run: node test/run.ts devices clear all

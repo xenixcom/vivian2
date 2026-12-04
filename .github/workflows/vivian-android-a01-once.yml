@@ -191,6 +191,7 @@ jobs:
         if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-macos-android-a01') || (github.event_name == 'push' && github.ref == 'refs/heads/dev/remote-session-audio-control') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev/remote-session-audio-control' || github.ref == 'refs/heads/experiment/linux-host-audio')) }}
         id: a01
         run: |
+          python3 scripts/toolchain_a01_health_evidence.py snapshot android || true
           set +e
           python3 scripts/android_a01_diagnostics.py run "$RUNNER_TEMP/vivian-a01-output.log" test/reports/android/run.log
           rc=$?
@@ -203,6 +204,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: python3 scripts/archive_android_a01_once.py
+      - name: Archive independent A01 System Health evidence privately
+        if: always() && steps.a01.outcome != 'skipped' && steps.a01.outcome != 'cancelled'
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          A01_ORIGINAL_ARCHIVE: ${{ steps.archive.outcome }}
+        run: python3 scripts/toolchain_a01_health_evidence.py deliver android single
       - name: Shut down retained Android emulator
         if: always() && steps.a01.outcome != 'skipped'
         run: |

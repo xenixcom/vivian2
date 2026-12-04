@@ -182,10 +182,17 @@ jobs:
         id: repeat
         run: python3 scripts/linux_fast_regression.py
       - name: Archive each round privately
+        id: a01_archive
         if: ${{ always() && ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-a01')) && steps.repeat.outcome != 'skipped' && steps.repeat.outcome != 'cancelled' }}
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
         run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(2))'
+      - name: Archive independent A01 System Health evidence privately
+        if: ${{ always() && ((github.event_name == 'push' && github.ref == 'refs/heads/validation/toolchain-linux-android-a01')) && steps.repeat.outcome != 'skipped' && steps.repeat.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          A01_ORIGINAL_ARCHIVE: ${{ steps.a01_archive.outcome }}
+        run: python3 scripts/toolchain_a01_health_evidence.py deliver android repeat
       - name: Verify final resources before audio teardown
         if: ${{ always() && (steps.selftest.outcome == 'success' || steps.selftest.outcome == 'failure' || steps.repeat.outcome == 'success' || steps.repeat.outcome == 'failure') }}
         run: |
