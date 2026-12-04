@@ -63,7 +63,7 @@ Recorder 在私有 Cache 的 `recorder/` 建立暫存 WAV。正常或可封檔�
 
 `docs/Vivian_Recorder_V1_5_驗收測資與62項測試矩陣.zip` 包含矩陣、固定 WAV、產生器與 SHA-256。逐項驗收須依規格保留裝置／OS、命令、結果、事件與音訊等證據；沒有證據的項目保持 `NOT_TESTED`。真實系統音訊中斷須有獨立系統證據，不能以模擬命令成功代替。
 
-Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Command Matrix 與 Linux Android Session 擴充；這不是正式的 MiniTools v1.8 發行版。原始框架說明見 [test/README.md](test/README.md)。
+Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Command Matrix 與 Linux Android Session 擴充；這不是正式的 MiniTools v1.8 發行版。現行操作及驗證指南見 [Vivian Toolchain](test/VIVIAN-TOOLCHAIN.md)，原始框架說明見 [test/README.md](test/README.md)。
 
 ```sh
 ./run build                     # 一般建置

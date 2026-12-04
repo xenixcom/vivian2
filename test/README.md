@@ -1,5 +1,7 @@
 # MiniTools 使用手冊
 
+> 本頁保留原框架的 macOS 說明。Vivian 移植版現行 Linux/macOS 能力、Self-Test 預設平台及正式入口見 [Vivian Toolchain 指南](VIVIAN-TOOLCHAIN.md)。如有不同，以現行指南與實際程式為準。
+
 MiniTools 是一套在 macOS 上執行的 Android Emulator / iOS Simulator 測試工具，使用共用的 TypeScript 案例介面、內建 MiniTest 測試程式與虛擬音訊裝置，驗證錄音閉環及系統控制行為。工具提供環境配置、自身驗證、模擬器管理、音訊品質分析及可供自動化處理的測試報告。
 
 ## 1. 系統需求
