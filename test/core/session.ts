@@ -505,8 +505,8 @@ export function clearReports(){
 export async function manage(op:string[]){
   if(process.platform!=='darwin' && !(op[0]==='clear'&&op[1]==='reports') && !(process.platform==='linux'&&op[0]==='devices')){say('[FAIL] Unsupported management operation on this host');return 1;}
   let status=0;
-  const attempt=async(fn:()=>Promise<void>|void)=>{try{checkSignal();await fn();}catch(e){say(`[FAIL] ${String(e)}`);status=1;}};
-  const scan=async()=>{const devices:Device[]=[];for(const p of (process.platform==='linux'?['android']:['android','ios']))await attempt(async()=>{devices.push(...await inventory(p));});return devices;};
+  const attempt=async(fn:()=>Promise<void>|void,context?:string)=>{try{checkSignal();await fn();}catch(e){say(`[FAIL] ${context?context+': ':''}${String(e)}`);status=1;}};
+  const scan=async()=>{const devices:Device[]=[];for(const p of (process.platform==='linux'?['android']:['android','ios']))await attempt(async()=>{devices.push(...await inventory(p));},`inventory platform=${p} action=devices.list`);return devices;};
   const clearTemp=async(devices:Device[])=>{
     const liveFiles=new Set(owners().filter(o=>devices.some(d=>d.platform===o.platform&&d.id===o.id)).map(o=>o.logFile));
     if(fs.existsSync('.minitools-runtime'))for(const file of fs.readdirSync('.minitools-runtime')){const path=`.minitools-runtime/${file}`;if(!liveFiles.has(path))await attempt(()=>fs.rmSync(path,{recursive:true,force:true}));}
