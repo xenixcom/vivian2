@@ -3,6 +3,7 @@ export const sourceIdentityFiles=[
   'run.ts','core/source-identity.ts','core/config.ts','core/version.ts','core/session.ts',
   'core/tests.ts','core/commands.ts','core/audio.ts','core/host-audio.ts',
   'core/system-health/diagnosis.mjs','core/system-health/observation.mjs',
+  'core/system-health/minitest.mjs','core/system-health/minitest-native.mjs',
   'core/linux-host-audio.mjs','core/linux-audio-resources.mjs',
   'core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs',
   'core/session-lock.ts','core/session-lock.swift','test-api.ts','test.config.json',

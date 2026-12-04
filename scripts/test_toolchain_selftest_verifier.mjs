@@ -19,7 +19,7 @@ function fixture(warning=false){
   const report={schemaVersion:2,version:VERSION,mode:'all',host:'linux',platform:'android',exitCode:0,sha256:hashes,
     config:{platform:'android',fast:false,verbose:false,testsDir:'demos/'},results,
     requiredCoverage:requiredCoverage('all','android',results),status:aggregate(results),
-    stages:{core:'PASS',environment:'PASS',integration:results[3].status}};
+    stages:{core:'PASS',environment:'PASS',integration:results[4].status}};
   return {report,stdout};
 }
 const check=(f,host='linux',target='android',rc=0)=>verify(f.report,f.stdout,host,target,hashes,rc);
@@ -29,7 +29,7 @@ for(const [name,change] of [
   ['wrong host',f=>f.report.host='darwin'],['wrong target',f=>f.report.platform='ios'],
   ['wrong source',f=>f.report.sha256={}],['wrong mode',f=>f.report.mode='core'],
   ['required missing',f=>f.report.requiredCoverage.requiredChecksPassed=false],
-  ['duplicate integration',f=>f.report.results.push(f.report.results[3])],
+  ['duplicate integration',f=>f.report.results.push(f.report.results[4])],
   ['cleanup failed',f=>f.stdout=f.stdout.replace('[CLEANUP] platform=android status=PASS','[CLEANUP] platform=android status=FAIL')],
   ['missing demo',f=>f.stdout=f.stdout.replace('[SELF_TEST_STEP] audio-loopback:10','')],
   ['unclassified optional',f=>f.stdout+='\n[NOT_TESTED] unknown'],

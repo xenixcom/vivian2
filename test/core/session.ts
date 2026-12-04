@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import { dirname, delimiter, isAbsolute, join } from 'node:path';
 import { constants } from 'node:os';
 import { createConnection } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { resolve, type Context } from './commands.ts';
 import { lockDelegation } from './session-lock.ts';
@@ -181,7 +181,9 @@ export async function cleanup(status: number) {
 }
 
 export function setCallActive(value: boolean) { call_active = value; }
+let healthSessionId='';
 export function openSession(): boolean {
+  healthSessionId=randomUUID();
   fs.mkdirSync(`reports/${platform}`,{recursive:true});logFd=fs.openSync(`reports/${platform}/run.log`,'w');return true;
 }
 export function closeSessionLog() { fs.closeSync(logFd!);logFd=undefined; }
@@ -402,6 +404,37 @@ async function currentOwner(d:Device):Promise<Owner|undefined>{
     }catch(e){log(`[OWNERSHIP] ${String(e)}\n`);return;}
   }
   return candidate;
+}
+// Diagnostic-only ownership check. Nonfast Linux uses the process started by this
+// session plus the registered boot token; retained sessions require the full verifier.
+async function diagnosticOwner(){
+  checkSignal();
+  const record=ownerRecord;
+  if(!owned||!record||record.id!==ctx.id||record.platform!==platform)return null;
+  const matches=owners().filter(x=>x.platform===record.platform&&x.id===record.id&&x.name===record.name);
+  if(matches.length!==1||JSON.stringify(matches[0])!==JSON.stringify(record))return null;
+  if(process.platform==='linux'&&!record.linux){
+    if(options.fast||reusedDevice||!emulator_pid?.pid||emulator_pid.exitCode!==null||emulator_pid.signalCode!==null)return null;
+    try{process.kill(emulator_pid.pid,0);}catch{return null;}
+    if(await bootToken(record)!==record.token)return null;
+  }else{
+    const live=await currentOwner(record);
+    if(!live||JSON.stringify(live)!==JSON.stringify(record))return null;
+  }
+  checkSignal();
+  return {platform:record.platform,id:record.id,boot:record.token,fingerprint:createHash('sha256').update(JSON.stringify(record)).digest('hex'),binding:record.platform==='android'?'GUEST_BOOT_ID':'SIMULATOR_OWNER_MARKER'};
+}
+export async function observeMiniTestLoopback(capture:Buffer,originalTestResult:'PASS'|'PASS_WITH_WARNING'|'FAIL'){
+  if(ctx.APP!=='io.labx.minitools.probe')return;
+  try{
+    checkSignal();
+    const {observeNativeMiniTest}=await import('./system-health/minitest-native.mjs');
+    const summary=await observeNativeMiniTest({host:process.platform,platform,sessionId:healthSessionId,capture,originalTestResult,owner:diagnosticOwner,eventsArgv:action('fixture.events').argv.map((x,i)=>i===0?tool(x):x),adb:tool('adb'),checkSignal});
+    say('[SYSTEM_HEALTH] capture='+summary.status+' hal='+summary.halCoverage);
+  }catch{
+    checkSignal();
+    say('[SYSTEM_HEALTH] capture=UNAVAILABLE hal=UNAVAILABLE');
+  }
 }
 async function recordOwner(p:'android'|'ios',name:string,logFile?:string){
   const d:Device={platform:p,id:ctx.id,name,state:p==='android'?'device':'Booted'};

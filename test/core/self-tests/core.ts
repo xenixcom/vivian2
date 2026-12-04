@@ -11,6 +11,7 @@ import { VERSION } from '../version.ts';
 import { audioChecks } from './audio.ts';
 import { runTests as systemHealthFixtures } from './system-health.mjs';
 import { runObservationTests } from './system-health-observation.mjs';
+import { runMiniTestObservationFixtures } from './system-health-minitest.mjs';
 import { pidChecks } from './pid.ts';
 import { powerChecks } from './power.ts';
 import { integrationResult, aggregate, strictIntegrationResult, requiredCoverage, requiredSystemHealthCore } from './report.ts';
@@ -174,6 +175,12 @@ export async function core(check:Check, root:string){
       assert.equal(result.passed,16);
       assert.equal(new Set(result.tests).size,16);
       return '16 offline fixtures; platform observations and coverage only';
+    });
+    await check('System Health: MiniTest capture contract fixtures',async()=>{
+      const result=await runMiniTestObservationFixtures();
+      assert.equal(result.passed,10);
+      assert.equal(new Set(result.tests).size,10);
+      return '10 offline capture-boundary fixtures; no device or acceptance-policy changes';
     });
   }finally{rmSync(work,{recursive:true,force:true});}
 }
