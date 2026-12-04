@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: retain bounded simulated lifecycle failure diagnostics.
+# Regression checkpoint: capture original fixture failure before cleanup.
 on:
   push:
     branches: [experiment/linux-host-audio]

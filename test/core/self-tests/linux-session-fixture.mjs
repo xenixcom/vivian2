@@ -103,7 +103,7 @@ async function worker(kind,fastArg){
   const cfg=loadConfig(),s=await import(pathToFileURL(path.resolve('core/session.ts')));
   s.configure({platform:'android',fast:fastArg==='true',verbose:false,avd:cfg.avd,ios:cfg.ios,gradle:cfg.tools.gradle,androidVolume:cfg.audio.volume.android});
   if(kind==='clear'){const status=await s.manage(['devices','clear','all']);fs.writeFileSync('outcome.json',JSON.stringify({status}));return;}
-  let prepared=false,status=0,message='',phase='prepare',failedPhase='';
+  let prepared=false,status=0,message='',phase='prepare',failedPhase='',failureLog='';
   assert(s.openSession());
   try{
     await s.prepareSession();prepared=true;s.markTestsStarted();
@@ -116,15 +116,20 @@ async function worker(kind,fastArg){
       else state.sinks[0].index+=999;
       save(state);
     }
-  }catch(e){status=e instanceof s.Exit?e.code:1;message=String(e);failedPhase=phase;}
+  }catch(e){
+    status=e instanceof s.Exit?e.code:1;message=String(e);failedPhase=phase;
+    // Capture the original simulated failure before cleanup appends its own log.
+    try{failureLog=fs.readFileSync('reports/android/run.log','utf8').slice(-8192);}catch{failureLog='[failure log unavailable]';}
+  }
   finally{status=await s.cleanup(status);s.closeSessionLog();s.unrefEmulator();}
   const log=fs.readFileSync('reports/android/run.log','utf8');
-  fs.writeFileSync('outcome.json',JSON.stringify({prepared,status,message,failedPhase,log}));
+  fs.writeFileSync('outcome.json',JSON.stringify({prepared,status,message,failedPhase,failureLog,log}));
 }
 
 // These logs are generated only by the isolated simulated commands above.
 function failureDiagnostic(outcome){
   return '[FIXTURE_FAILURE] '+JSON.stringify({prepared:outcome.prepared,status:outcome.status,phase:outcome.failedPhase||'unknown',message:String(outcome.message||'').slice(0,1024)})+
+    '\n[FIXTURE_FAILURE_LOG_TAIL]\n'+String(outcome.failureLog||'').slice(-8192)+
     '\n[FIXTURE_LOG_TAIL]\n'+String(outcome.log||'').slice(-8192);
 }
 async function scenario(name){
@@ -203,7 +208,10 @@ async function scenario(name){
         assert.equal(first.failedPhase,'prepare');
         const diagnostic=failureDiagnostic(first);
         assert.match(diagnostic,/\[FIXTURE_FAILURE\].*"phase":"prepare"/);
+        assert.match(first.failureLog,/injected install failure/);
         assert.match(diagnostic,/injected install failure/);
+        assert.match(diagnostic,/\[FIXTURE_FAILURE_LOG_TAIL\]/);
+        assert.match(first.log,/\[CLEANUP\] platform=android status=PASS/);
         assert.match(diagnostic,/\[FIXTURE_LOG_TAIL\]/);
       }
     }
