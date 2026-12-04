@@ -56,6 +56,9 @@ export default { id: 'A-01', steps: [{ order: 10, async run(api) {
   if (process.env.VIVIAN_TEST_TARGET !== '1') api.fail('Use ./run test to select Vivian');
   const report = mkdtempSync(`reports/${api.platform}/a01-`);
   api.log(`[A-01] evidence: ${report}\n`);
+  let capture:Buffer|undefined;
+  let originalApiStatus:'PASS'|'FAIL'='FAIL';
+  try {
   await api.run('app.start');
   api.log('[A-01] checkpoint=app_start_returned\n');
   if (api.platform === 'android') await api.wait_pid('running');
@@ -89,6 +92,7 @@ export default { id: 'A-01', steps: [{ order: 10, async run(api) {
   if (data.length !== 1 || stop.length !== 1 || stop[0].value.returnedVoid !== true || stop[0].value.state.state !== 'idle') api.fail('A-01: data count, stop return or idle mismatch');
   const wav = api.requireOK(await api.read_action('fixture.wav')).out;
   writeFileSync(`${report}/capture.wav`, wav);
+  capture=wav;
   api.log('[A-01] checkpoint=wav_read_returned\n');
   if (wav.length <= 44 || wav.toString('ascii',0,4) !== 'RIFF' || wav.toString('ascii',8,16) !== 'WAVEfmt ' || wav.toString('ascii',36,40) !== 'data' || wav.readUInt32LE(16) !== 16 || wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(34) !== 16 || wav.readUInt32LE(24) !== quality.sampleRate || wav.readUInt16LE(22) !== quality.channelCount || wav.readUInt32LE(4) !== wav.length-8 || wav.readUInt32LE(40) !== wav.length-44 || wav.readUInt16LE(32) !== quality.channelCount*2 || wav.readUInt32LE(28) !== quality.sampleRate*quality.channelCount*2 || (wav.length-44)%(quality.channelCount*2) !== 0) api.fail('A-01: invalid or unexpected PCM16 WAV');
   const result = data[0].value;
@@ -97,4 +101,10 @@ export default { id: 'A-01', steps: [{ order: 10, async run(api) {
   if (result.size !== wav.length || result.sampleRate !== quality.sampleRate || result.channelCount !== quality.channelCount || result.sampleSize !== 16) api.fail('A-01: data event metadata does not match WAV');
   api.pass('A-01: Recorder API, data event, idle and PCM16 WAV verified');
   api.log('[A-01] checkpoint=assertions_passed\n');
+  originalApiStatus='PASS';
+  } finally {
+    // Diagnostic capture is separate from the API gate and later acoustic comparison.
+    if(capture)await api.observeA01Capture(report,capture,originalApiStatus);
+    else api.say('[A01_SYSTEM_HEALTH] capture=UNAVAILABLE hal=UNAVAILABLE');
+  }
 }}]} satisfies TestCase;

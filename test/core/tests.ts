@@ -4,7 +4,7 @@ import { resolve as pathResolve, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { platform, log, say, pass, fail, limit, text, requireOK, run, read_action, setCallActive, Exit } from './session.ts';
+import { platform, log, say, pass, fail, limit, text, requireOK, run, read_action, setCallActive, observeA01Capture, Exit } from './session.ts';
 
 async function events(){return text(await read_action('fixture.events',true));}
 async function count(name:string){return (await events()).split('\n').filter(l=>l.includes(name)).length;}
@@ -87,7 +87,7 @@ async function wait_pid(expected: PidState): Promise<void> {
 function dateStamp(){const d=new Date();const p=(n:number)=>String(n).padStart(2,'0');return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;}
 
 export type TestSelection = { testsDir: string; test?: string };
-const helpers={log,say,pass,fail,limit,text,requireOK,run,read_action,setCallActive,events,count,wait_event,wait_power,wait_call_state,wait_pid,dateStamp,sleep};
+const helpers={log,say,pass,fail,limit,text,requireOK,run,read_action,setCallActive,observeA01Capture,events,count,wait_event,wait_power,wait_call_state,wait_pid,dateStamp,sleep};
 export type TestAPI = typeof helpers & {platform:string; selected?:string; caseIds:ReadonlySet<string>; audioAnalysisTimeout:number; startCapture:()=>Promise<void>};
 export type TestStep = {order:number; platforms?:readonly ('android'|'ios')[]; run:(api:TestAPI)=>Promise<void|{deferredFailure:string}>};
 export type TestCase = {id:string; steps:TestStep[]; prepareStandalone?:(api:TestAPI)=>Promise<void>};

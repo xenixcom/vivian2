@@ -436,6 +436,18 @@ export async function observeMiniTestLoopback(capture:Buffer,originalTestResult:
     say('[SYSTEM_HEALTH] capture=UNAVAILABLE hal=UNAVAILABLE');
   }
 }
+export async function observeA01Capture(report:string,capture:Buffer,originalApiStatus:'PASS'|'FAIL'){
+  if(ctx.APP!=='io.labx.vivian')return;
+  try{
+    checkSignal();
+    const {observeNativeA01}=await import('./system-health/minitest-native.mjs');
+    const summary=await observeNativeA01({host:process.platform,platform,sessionId:healthSessionId,report,capture,originalApiStatus,owner:diagnosticOwner,adb:tool('adb'),checkSignal});
+    say('[A01_SYSTEM_HEALTH] capture='+summary.status+' hal='+summary.halCoverage);
+  }catch{
+    checkSignal();
+    say('[A01_SYSTEM_HEALTH] capture=UNAVAILABLE hal=UNAVAILABLE');
+  }
+}
 async function recordOwner(p:'android'|'ios',name:string,logFile?:string){
   const d:Device={platform:p,id:ctx.id,name,state:p==='android'?'device':'Booted'};
   if(p==='ios'){const token=randomUUID();requireOK(await deviceCommand(d,'devices.mark',{appdata:token}));if(await bootToken(d)!==token)throw Error('Unable to verify iOS boot ownership marker');}
