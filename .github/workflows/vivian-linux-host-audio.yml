@@ -1,5 +1,5 @@
 name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: unified Core Self-Test with existing Linux fixtures.
+# Regression checkpoint: retain bounded simulated lifecycle failure diagnostics.
 on:
   push:
     branches: [experiment/linux-host-audio]

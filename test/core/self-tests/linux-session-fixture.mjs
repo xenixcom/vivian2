@@ -103,24 +103,30 @@ async function worker(kind,fastArg){
   const cfg=loadConfig(),s=await import(pathToFileURL(path.resolve('core/session.ts')));
   s.configure({platform:'android',fast:fastArg==='true',verbose:false,avd:cfg.avd,ios:cfg.ios,gradle:cfg.tools.gradle,androidVolume:cfg.audio.volume.android});
   if(kind==='clear'){const status=await s.manage(['devices','clear','all']);fs.writeFileSync('outcome.json',JSON.stringify({status}));return;}
-  let prepared=false,status=0,message='';
+  let prepared=false,status=0,message='',phase='prepare',failedPhase='';
   assert(s.openSession());
   try{
     await s.prepareSession();prepared=true;s.markTestsStarted();
-    await s.run('audio.play');
-    if(kind==='signal'){s.onSignal(130);s.checkSignal();}
+    phase='playback';await s.run('audio.play');
+    if(kind==='signal'){phase='signal';s.onSignal(130);s.checkSignal();}
+    phase='post-playback';
     if(kind==='server-replaced'||kind==='resource-replaced'){
       const state=read();
       if(kind==='server-replaced')state.server.startTicks++;
       else state.sinks[0].index+=999;
       save(state);
     }
-  }catch(e){status=e instanceof s.Exit?e.code:1;message=String(e);}
+  }catch(e){status=e instanceof s.Exit?e.code:1;message=String(e);failedPhase=phase;}
   finally{status=await s.cleanup(status);s.closeSessionLog();s.unrefEmulator();}
   const log=fs.readFileSync('reports/android/run.log','utf8');
-  fs.writeFileSync('outcome.json',JSON.stringify({prepared,status,message,log}));
+  fs.writeFileSync('outcome.json',JSON.stringify({prepared,status,message,failedPhase,log}));
 }
 
+// These logs are generated only by the isolated simulated commands above.
+function failureDiagnostic(outcome){
+  return '[FIXTURE_FAILURE] '+JSON.stringify({prepared:outcome.prepared,status:outcome.status,phase:outcome.failedPhase||'unknown',message:String(outcome.message||'').slice(0,1024)})+
+    '\n[FIXTURE_LOG_TAIL]\n'+String(outcome.log||'').slice(-8192);
+}
 async function scenario(name){
   assert(cases.includes(name));assert.equal(process.platform,'linux');
   const root=process.cwd(),temp=fs.mkdtempSync(path.join(os.tmpdir(),'vivian-linux-session-'));
@@ -192,10 +198,26 @@ async function scenario(name){
       assert.match(first.log,/\[CLEANUP\] platform=android status=PASS/);clean();
       if(name==='partial-write'){assert.match(first.message,/partial write/);assert.equal(launches(trace()).length,0);}
       else{assert.equal(launches(trace()).length,1);assert.equal(shutdowns(trace()).length,1);}
-      if(name==='install-failure')assert.equal(installs(trace()).length,1);
+      if(name==='install-failure'){
+        assert.equal(installs(trace()).length,1);
+        assert.equal(first.failedPhase,'prepare');
+        const diagnostic=failureDiagnostic(first);
+        assert.match(diagnostic,/\[FIXTURE_FAILURE\].*"phase":"prepare"/);
+        assert.match(diagnostic,/injected install failure/);
+        assert.match(diagnostic,/\[FIXTURE_LOG_TAIL\]/);
+      }
     }
     assert(!trace().some(x=>x[0]==='pactl'&&/^set-default/.test(x[1])));
     console.log('PASS '+name);
+  }catch(error){
+    // Preserve the underlying failure before finally removes this scratch directory.
+    // Do not print environment variables, real host logs, or fixture data archives.
+    try{
+      if(fs.existsSync('outcome.json'))console.error(failureDiagnostic(JSON.parse(fs.readFileSync('outcome.json','utf8'))));
+      const emulatorLog='reports/android/emulator.log';
+      if(fs.existsSync(emulatorLog))console.error('[FIXTURE_EMULATOR_LOG_TAIL]\n'+fs.readFileSync(emulatorLog,'utf8').slice(-2048));
+    }catch{console.error('[FIXTURE_FAILURE] diagnostic unavailable');}
+    throw error;
   }finally{process.chdir(root);fs.rmSync(temp,{recursive:true,force:true});}
 }
 
