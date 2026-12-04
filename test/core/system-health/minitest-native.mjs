@@ -1,4 +1,4 @@
-// Bounded read-only MiniTest transport. Raw diagnostic bytes never go to stdout or run.log.
+// Bounded read-only MiniTest and A01 transport. Raw diagnostic bytes never go to stdout or run.log.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -26,7 +26,7 @@ function readRegular(p,cap){
 function persist(platform,sessionId,result,files){
   const parent=path.resolve('reports',platform),reports=path.resolve('reports');
   for(const p of [reports,parent])if(!fs.lstatSync(p).isDirectory()||fs.lstatSync(p).isSymbolicLink()||fs.realpathSync(p)!==p)throw Error('REPORT_PATH');
-  const dir=path.join(parent,(result.kind==='A01_SYSTEM_HEALTH'?'system-health-a01-':'system-health-')+sessionId);
+  const dir=path.join(parent,(result.kind==='A01_SYSTEM_HEALTH'?'health-a01-':'system-health-')+sessionId);
   const data=Buffer.from(JSON.stringify(result));if(data.length>2*1024*1024)throw Error('DIAGNOSIS_SIZE');
   fs.mkdirSync(dir,{mode:0o700});
   for(const [name,bytes] of Object.entries(files))fs.writeFileSync(path.join(dir,name),bytes,{flag:'wx',mode:0o600});

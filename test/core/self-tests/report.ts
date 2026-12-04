@@ -68,7 +68,7 @@ export function strictIntegrationResult(platform:string,exitCode:number,stdout:s
   for(const note of notes)if(!optionalNote(platform,note))missing.push('Unclassified missing capability: '+note);
   return {...result,systemHealth:systemHealthCoverage(stdout),status:missing.length?'FAIL':result.status,coverage:{requiredSteps:required,completedSteps:completed,optionalNotTested,missingRequired:missing},detail:missing.length?missing.join('; '):result.detail};
 }
-export const requiredSystemHealthCore = ['System Health: deterministic diagnosis fixtures','System Health: observation contract fixtures','System Health: MiniTest capture contract fixtures'] as const;
+export const requiredSystemHealthCore = ['System Health: deterministic diagnosis fixtures','System Health: observation contract fixtures','System Health: MiniTest capture contract fixtures','System Health: A01 capture contract fixtures'] as const;
 export function requiredCoverage(mode:'all'|'core'|'env',platform:string,results:Result[]){
   const stages=mode==='all'?['CORE','ENVIRONMENT','INTEGRATION']:mode==='core'?['CORE']:['ENVIRONMENT'];
   const targets=platform==='both'?['android','ios']:[platform];
