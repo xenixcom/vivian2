@@ -85,7 +85,7 @@ def collect(target, root, folder):
             health_before = None
         env = {k: v for k, v in os.environ.items() if k not in
                ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT", "GH_ENTERPRISE_TOKEN", "VIVIAN_TEST_TARGET")}
-        cfg = subprocess.run(["node", "test/run.ts", "config"], cwd=root, env=env,
+        cfg = subprocess.run(["node", "--experimental-strip-types", "test/run.ts", "config"], cwd=root, env=env,
                              capture_output=True, check=True, timeout=30)
         config = json.loads(cfg.stdout)
         require(config["fast"] is False and config["verbose"] is False)
@@ -107,7 +107,7 @@ def collect(target, root, folder):
         require(fresh and (folder / "run.log").is_file())
         require(identity(root) == sha)
         # Never echo raw verifier assertion messages or report data.
-        p = subprocess.run(["node", "scripts/verify_toolchain_selftest.mjs",
+        p = subprocess.run(["node", "--experimental-strip-types", "scripts/verify_toolchain_selftest.mjs",
                             host, target, str(folder), str(rc)], cwd=root, env=env,
                            capture_output=True, check=False, timeout=30)
         if p.returncode == 0 and p.stdout.strip() in (
