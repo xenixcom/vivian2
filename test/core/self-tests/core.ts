@@ -9,6 +9,7 @@ import { loadTests, runTests } from '../tests.ts';
 import { configure, limit, clearReports } from '../session.ts';
 import { VERSION } from '../version.ts';
 import { audioChecks } from './audio.ts';
+import { runTests as systemHealthFixtures } from './system-health.mjs';
 import { pidChecks } from './pid.ts';
 import { powerChecks } from './power.ts';
 import { integrationResult, aggregate, strictIntegrationResult, requiredCoverage } from './report.ts';
@@ -152,11 +153,17 @@ export async function core(check:Check, root:string){
     await check('Shared source identity inventory',()=>{
       assert.equal(new Set(sourceIdentityFiles).size,sourceIdentityFiles.length);
       for(const file of sourceIdentityFiles)assert(existsSync(join(root,file)),'Missing identity source '+file);
-      for(const file of ['core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs','core/assets/tone.wav','core/test-app/android/app/src/main/java/io/labx/minitools/probe/MainActivity.java','core/test-app/ios/App/AppDelegate.swift'])
+      for(const file of ['core/experimental/linux-live-audio-identity.mjs','core/experimental/linux-owner-record.mjs','core/system-health/diagnosis.mjs','core/assets/tone.wav','core/test-app/android/app/src/main/java/io/labx/minitools/probe/MainActivity.java','core/test-app/ios/App/AppDelegate.swift'])
         assert(sourceIdentityFiles.some(x=>x===file),'Missing required fingerprint '+file);
     });
     await pidChecks(check);
     await powerChecks(check);
     await audioChecks(check,root,work);
+    await check('System Health: deterministic diagnosis fixtures',()=>{
+      const result=systemHealthFixtures();
+      assert.equal(result.passed,45);
+      assert.equal(new Set(result.tests).size,45);
+      return '45 offline fixtures; no device or acceptance-policy changes';
+    });
   }finally{rmSync(work,{recursive:true,force:true});}
 }
