@@ -1,6 +1,6 @@
 import type { TestAPI, TestCase } from '../test-api.ts';
 import { config } from '../core/config.ts';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { readEvents } from './a01.ts';
 
 type Event = Awaited<ReturnType<typeof readEvents>>['events'][number];
@@ -69,5 +69,6 @@ export default { id: 'A-02', steps: [{ order: 20, async run(api) {
   const final = await readEvents(api, report);
   if (final.failure || final.exitCode) api.fail('A-02: final event read failed');
   verifyCancel(newEvents(baseline, final.events));
+  writeFileSync(`${report}/evidence.json`, JSON.stringify({ schema: 1, case: 'A-02', status: 'PASS', required: ['events.jsonl'] }));
   api.pass('A-02: Cancel returned void, idle, active WAV removed and no data in observation window');
 }}]} satisfies TestCase;

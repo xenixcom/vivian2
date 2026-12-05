@@ -36,6 +36,7 @@ MAX_COMMANDS = 8
 CHILD_ENV = {k: v for k, v in os.environ.items()
              if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT", "GH_ENTERPRISE_TOKEN")}
 last_test = None
+last_test_case = None
 dirty = False
 integrity_failed = False
 device = None
@@ -128,7 +129,7 @@ def command(name):
     return json.loads(raw)
 
 
-SAFE_OPS = frozenset(("initializing", "prepare", "idle", "a01", "build", "deploy",
+SAFE_OPS = frozenset(("initializing", "prepare", "idle", "a01", "test", "build", "deploy",
     "launch", "status", "shutdown", "read", "patch", "events", "events.summary",
     "activity", "logcat", "webview", "screenshot", "adb_protocol", "recorder.start",
     "recorder.stop", "audio.status", "logcat.filtered", "fixture.wav"))
@@ -225,7 +226,7 @@ def report_failure(error):
         return
     failure_reported = True
     # Public diagnostics contain only fixed phase labels and exception categories.
-    safe_phase = phase if phase in {"initializing", "prepare", "idle", "a01", "build",
+    safe_phase = phase if phase in {"initializing", "prepare", "idle", "a01", "test", "build",
                                   "shutdown", "status", "deploy", "launch"} else "other"
     kind = ("timeout" if isinstance(error, subprocess.TimeoutExpired) else
             "mailbox" if isinstance(error, RuntimeError) and
@@ -236,7 +237,8 @@ def report_failure(error):
         print("[REMOTE_FAILURE] private_report=unavailable", flush=True)
         return
     payload = {"error": str(error)[:4000], "kind": kind, "phase": safe_phase,
-               "last_a01_exit": last_test, "last_child": last_child,
+               "last_a01_exit": last_test if last_test_case in (None, "A-01") else None,
+               "last_test_case": last_test_case, "last_test_exit": last_test, "last_child": last_child,
                "heartbeat_failures": heartbeat_failures,
                "pending_results": list(pending_results)}
     try:
@@ -456,25 +458,77 @@ def evidence_files(report_base, report_dir):
     return selected
 
 
-def archive_a01_evidence(report_base, previous_dirs):
+def checked_case(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Z]-[0-9]{2}", value):
+        raise ValueError("Invalid test case ID")
+    return value
+
+
+def case_evidence_files(base, report, case_id):
+    """Case-owned declaration, not a hardcoded table of required artifacts."""
+    if report.is_symlink() or report.resolve(strict=True).parent != base:
+        raise ValueError("Unsafe case evidence directory")
+    declaration = report / "evidence.json"
+    if declaration.is_symlink():
+        raise ValueError("Unsafe evidence declaration")
+    entries = list(report.iterdir())
+    if len(entries) > 32:
+        raise ValueError("Too many evidence files")
+    for path in entries:
+        if (path.is_symlink() or not path.is_file() or path.name in {"run.log", "manifest.json"}
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", path.name)):
+            raise ValueError("Unsafe case evidence file")
+    required = None
+    declared_status = None
+    if declaration.is_file():
+        if declaration.stat().st_size > 8192:
+            raise ValueError("Evidence declaration too large")
+        obj = json.loads(declaration.read_text())
+        names = obj.get("required") if isinstance(obj, dict) else None
+        if (not isinstance(obj, dict) or obj.get("schema") != 1 or obj.get("case") != case_id
+                or obj.get("status") not in ("PASS", "PASS_WITH_WARNING")
+                or not isinstance(names, list) or not 1 <= len(names) <= 31
+                or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", n)
+                           and n not in {"run.log", "manifest.json", "evidence.json"} for n in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("Invalid case evidence declaration")
+        required = {"run.log", "evidence.json", *names}
+        declared_status = obj["status"]
+    log = base / "run.log"
+    if log.is_symlink() or (log.exists() and not log.is_file()):
+        raise ValueError("Unsafe run log")
+    return [("run.log", log), *((p.name, p) for p in sorted(entries))], required, declared_status
+
+
+def archive_a01_evidence(report_base, previous_dirs, *, case_id="A-01"):
     """Preserve raw A-01 evidence on the private per-run mailbox branch.
 
     The manifest is written last; an interrupted archive lacks the manifest
     and cannot be mistaken for a complete delivery.
     """
     base = report_base.resolve(strict=True)
-    current = {p.name for p in base.iterdir() if p.is_dir() and p.name.startswith("a01-")}
+    case_id = checked_case(case_id)
+    report_prefix = case_id.lower().replace("-", "") + "-"
+    current = {p.name for p in base.iterdir() if p.is_dir() and p.name.startswith(report_prefix)}
     added = current - previous_dirs
     if len(added) != 1:
         raise RuntimeError(f"Expected one new A-01 evidence directory, found {len(added)}")
     report_name = added.pop()
-    selected = evidence_files(base, base / report_name)
+    if not re.fullmatch(re.escape(report_prefix) + r"[A-Za-z0-9_-]+", report_name):
+        raise ValueError("Unsafe report name")
+    if case_id == "A-01":
+        selected = evidence_files(base, base / report_name)
+        required, declared_status = {"run.log", "events.jsonl", "capture.wav"}, None
+    else:
+        selected, required, declared_status = case_evidence_files(base, base / report_name, case_id)
     present = [(name, path, path.stat().st_size) for name, path in selected if path.is_file()]
     total = sum(size for _, _, size in present)
     if total > EVIDENCE_MAX_TOTAL_BYTES or any(size > EVIDENCE_MAX_FILE_BYTES for _, _, size in present):
         raise ValueError("A-01 evidence exceeds private archive safety limit")
     manifest = {"schema": 1, "run": RUN, "attempt": ATTEMPT,
                 "report_dir": report_name, "files": [], "complete": False}
+    if case_id != "A-01":
+        manifest.update(case=case_id, declared_status=declared_status)
     prefix = f".remote-session/evidence/{report_name}"
     for name, path, expected_size in present:
         hasher = hashlib.sha256()
@@ -497,12 +551,13 @@ def archive_a01_evidence(report_base, previous_dirs):
         manifest["files"].append({"name": name, "bytes": size,
                                   "sha256": hasher.hexdigest(), "parts": parts})
     present_names = {item["name"] for item in manifest["files"]}
-    manifest["complete"] = {"run.log", "events.jsonl", "capture.wav"} <= present_names
+    manifest["complete"] = required is not None and required <= present_names
     # The marker is published after every expected chunk has been committed.
     put_private(f"{API}/contents/{prefix}/manifest.json",
        {"branch": BRANCH, "message": "Private A-01 evidence manifest",
         "content": base64.b64encode(json.dumps(manifest, ensure_ascii=False).encode()).decode()})
-    return {"archive_manifest": f"{prefix}/manifest.json",
+    return {**({"case": case_id, "declared_status": declared_status} if case_id != "A-01" else {}),
+            "archive_manifest": f"{prefix}/manifest.json",
             "archive_complete": manifest["complete"],
             "archive_files": [{k: v for k, v in item.items() if k != "parts"}
                               for item in manifest["files"]]}
@@ -511,7 +566,9 @@ def archive_a01_evidence(report_base, previous_dirs):
 def verify_archive_readback(result):
     """Verify manifest and every private chunk before accepting an A-01 archive."""
     path = result["archive_manifest"]
-    if not re.fullmatch(r"\.remote-session/evidence/a01-[A-Za-z0-9_-]+/manifest\.json", path):
+    case_id = checked_case(result.get("case", "A-01"))
+    report_prefix = case_id.lower().replace("-", "") + "-"
+    if not re.fullmatch(r"\.remote-session/evidence/" + re.escape(report_prefix) + r"[A-Za-z0-9_-]+/manifest\.json", path):
         raise ValueError("Invalid archive manifest path")
     private()
     response = gh(f"{API}/contents/{path}?ref={BRANCH}")
@@ -522,6 +579,8 @@ def verify_archive_readback(result):
             or str(manifest.get("attempt")) != str(ATTEMPT)
             or manifest.get("complete") is not result["archive_complete"]):
         raise ValueError("Private manifest metadata mismatch")
+    if case_id != "A-01" and (manifest.get("case") != case_id or manifest.get("declared_status") != result.get("declared_status")):
+        raise ValueError("Private case manifest mismatch")
     expected = result["archive_files"]
     files = manifest.get("files")
     if not isinstance(files, list) or len(files) != len(expected):
@@ -710,6 +769,52 @@ def a01():
     return result
 
 
+def case_log_verified(log, case_id, declared_status):
+    if declared_status not in ("PASS", "PASS_WITH_WARNING"):
+        return False
+    lines = log.read_text(encoding="utf8").splitlines()
+    selected = [line for line in lines if re.fullmatch(r"\[TEST_CASE\] .+ selected=true", line)]
+    required = (f"[TEST_RESULT] platform=android status={declared_status} exitCode=0",
+                f"[SESSION_RESULT] platform=android status={declared_status} exitCode=0",
+                "[CLEANUP] platform=android status=PASS")
+    return (selected == [f"[TEST_CASE] {case_id} selected=true"]
+            and all(lines.count(line) == 1 for line in required)
+            and not any(line.startswith("[NOT_TESTED]") for line in lines))
+
+
+def test_case(case_id):
+    global last_test, dirty
+    case_id = checked_case(case_id)
+    if case_id == "A-01":
+        return a01()
+    last_test = None
+    base = ROOT / "test/reports/android"
+    report_prefix = case_id.lower().replace("-", "") + "-"
+    previous = {p.name for p in base.glob(report_prefix + "*") if p.is_dir()}
+    log = base / "run.log"
+    if log.is_symlink() or (log.exists() and not log.is_file()):
+        raise ValueError("Unsafe run log")
+    before = log.stat() if log.exists() else None
+    result = invoke(["./run", "test", "android", "--test", case_id, "--fast", "--verbose"], timeout=1500)
+    last_test = result["exit"]
+    dirty = False
+    result["case"] = case_id
+    try:
+        if log.is_symlink() or not log.is_file():
+            raise ValueError("Run log missing")
+        after = log.stat()
+        if before is not None and (before.st_ino, before.st_size, before.st_mtime_ns) == (after.st_ino, after.st_size, after.st_mtime_ns):
+            raise ValueError("Stale run log")
+        result.update(run_log_evidence(log))
+        result.update(archive_a01_evidence(base, previous, case_id=case_id))
+        verify_archive_readback(result)
+        result["case_verified"] = last_test == 0 and case_log_verified(log, case_id, result.get("declared_status"))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        result["archive_complete"] = False
+        result["archive_error"] = str(e)
+    return result
+
+
 def adb_protocol():
     # Fixed probes; no arbitrary command supplied by the mailbox.
     cases = {
@@ -789,7 +894,7 @@ def launch():
 
 
 def execute(cmd):
-    global dirty, integrity_failed
+    global dirty, integrity_failed, last_test_case, last_test
     op = cmd.get("op")
     if op == "shutdown":
         return {"op": op, "ok": True}
@@ -810,21 +915,30 @@ def execute(cmd):
         p.write_bytes(updated)
         dirty = True
         return {"op": op, "ok": True, "before": digest(data), "after": digest(updated)}
-    if op == "a01":
+    if op in ("a01", "test"):
+        case_id = "A-01" if op == "a01" else checked_case(cmd.get("case"))
         if os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
-            raise ValueError("A01 requires standalone mode; managed audio session owns MiniTools lock")
+            raise ValueError("Test requires standalone mode; managed audio session owns MiniTools lock")
+        last_test = None
+        last_test_case = case_id
         verify_device()
-        result = a01()
-        # A-01 success without its MiniTools run log is not verifiable.
+        result = a01() if case_id == "A-01" else test_case(case_id)
+        if case_id != "A-01":
+            result["case"] = case_id
+            result["test_exit"] = result["exit"]
+            if not result.get("case_verified") or not result.get("archive_readback_verified") or not result.get("retained"):
+                integrity_failed = True
+                result["exit"] = 1
+        # A passing test without its MiniTools run log is not verifiable.
         if not result.get("run_log_available", False) or not result.get("archive_complete", False):
             integrity_failed = True
             reasons = []
             if not result.get("run_log_available", False):
-                reasons.append(result.get("run_log_error", "A-01 run log missing"))
+                reasons.append(result.get("run_log_error", f"{case_id} run log missing"))
             if not result.get("archive_complete", False):
-                reasons.append(result.get("archive_error", "A-01 raw evidence incomplete"))
+                reasons.append(result.get("archive_error", f"{case_id} raw evidence incomplete"))
             result["evidence_error"] = "; ".join(reasons)
-            result["a01_exit"] = result["exit"]
+            result.setdefault("a01_exit" if case_id == "A-01" else "test_exit", result["exit"])
             result["exit"] = 1
         # A failing test may shut down its owned emulator during cleanup.
         # Preserve the A-01 exit code and bounded report even when the
@@ -834,7 +948,7 @@ def execute(cmd):
         except Exception as e:
             integrity_failed = True
             result["postcheck_error"] = str(e)
-            result.setdefault("a01_exit", result["exit"])
+            result.setdefault("a01_exit" if case_id == "A-01" else "test_exit", result["exit"])
             result["exit"] = 1
     elif op == "build":
         dirty = True
@@ -939,6 +1053,8 @@ def execute(cmd):
                     result["exit"] = result["grant"]["exit"]
     else:
         raise ValueError("unsupported command")
+    if op == "test":
+        result["case"] = case_id
     return {"op": op, "ok": result["exit"] == 0 and not result.get("launch_unconfirmed"),
             "boot_id": boot_id, **result}
 
@@ -1050,6 +1166,8 @@ def main():
         phase = "idle"
         next_heartbeat = time.monotonic()
     summary, status = session_verdict(last_test, dirty, integrity_failed)
+    if last_test_case not in (None, "A-01"):
+        summary.update(last_a01_exit=None, last_test_case=last_test_case, last_test_exit=last_test)
     persist_result("finished.json", summary)
     print(f"[SESSION] exit={status}", flush=True)
     # Independent diagnostics or a failed post-run ownership check are not A01 passes.
