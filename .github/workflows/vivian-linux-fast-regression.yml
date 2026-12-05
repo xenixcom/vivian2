@@ -2,7 +2,7 @@ name: Vivian Linux CLI retained-session regression
 on:
   push:
     branches: [validation/toolchain-linux-android-selftest, validation/toolchain-linux-android-a01]
-    paths: ['.github/workflows/vivian-linux-fast-regression.yml']
+    # Moving an exact validation ref is the authorized launch; no path filter.
 permissions:
   contents: read
 concurrency:

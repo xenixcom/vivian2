@@ -21,7 +21,7 @@ def block(source, name):
     return source.split("      - name: " + name + "\n", 1)[1].split("      - name: ", 1)[0]
 
 class Wiring(unittest.TestCase):
-    def test_exact_push_refs_and_own_path(self):
+    def test_exact_push_refs_without_path_filter(self):
         for platform, filename in WORKFLOWS.items():
             with self.subTest(platform=platform):
                 text = (ROOT / filename).read_text()
@@ -29,7 +29,16 @@ class Wiring(unittest.TestCase):
                 self.assertNotIn("experiment/linux-host-audio", trigger)
                 self.assertIn("validation/toolchain-" + platform + "-selftest", trigger)
                 self.assertIn("validation/toolchain-" + platform + "-a01", trigger)
-                self.assertIn(".github/workflows/" + filename, trigger)
+                self.assertNotIn("paths:", trigger)
+                self.assertNotIn("paths-ignore:", trigger)
+                self.assertNotIn("dev/remote-session-audio-control", trigger)
+                refs = re.findall(r"validation/toolchain-[a-z0-9-]+", trigger)
+                self.assertCountEqual(refs, ["validation/toolchain-" + platform + "-selftest",
+                                             "validation/toolchain-" + platform + "-a01"])
+                if platform.startswith("macos-"):
+                    self.assertIn("workflow_dispatch:", trigger)
+                    self.assertIn("github.event_name == 'workflow_dispatch'", text)
+                    self.assertIn("refs/heads/dev/remote-session-audio-control", text)
                 for other in WORKFLOWS:
                     if other != platform:
                         self.assertNotIn("validation/toolchain-" + other + "-", trigger)

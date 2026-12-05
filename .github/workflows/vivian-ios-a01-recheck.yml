@@ -4,11 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - dev/remote-session-audio-control
       - validation/toolchain-macos-ios-selftest
       - validation/toolchain-macos-ios-a01
-    paths:
-      - .github/workflows/vivian-ios-a01-recheck.yml
+    # Moving an exact validation ref is the authorized launch; no path filter.
 
 permissions:
   contents: read
