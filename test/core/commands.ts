@@ -179,11 +179,16 @@ export function resolve(action: string, {host, platform, emulator, id, AVD, APP,
         : ['xcrun','simctl','install',id,`${PWD}/../ios/build/Build/Products/Debug-iphonesimulator/App.app`],
       'test.start': request('start'),
       'test.cancel': request('cancel'),
+      'test.pause': request('pause'),
+      'test.resume': request('resume'),
       'audio.stop': request('stop'),
       'fixture.events': evidence('events.txt'),
       'fixture.wav': evidence('capture.wav'),
+      'fixture.pauseFirst': evidence('pause-first.wav'),
+      'fixture.pauseSecond': evidence('pause-second.wav'),
+      ...(android ? {'diagnostics.recorderFrames': ['adb','-s',id,'logcat','-d','-v','threadtime','-s','VIVIAN-Recorder:I','*:S']} : {}),
     };
-    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout((action==='test.start'||action==='test.cancel')?'audio.stop':action,platform)};
+    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout(['test.start','test.cancel','test.pause','test.resume'].includes(action)?'audio.stop':['fixture.pauseFirst','fixture.pauseSecond'].includes(action)?'fixture.wav':action==='diagnostics.recorderFrames'?'diagnostics.audioState':action,platform)};
   }
 
   const entry = Object.hasOwn(commands, action) ? commands[action][platform] : undefined;
