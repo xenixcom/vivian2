@@ -122,14 +122,14 @@ def collect(target, root, folder):
     return status
 
 
-def archive(agent, folder, sha, host, target):
+def archive(agent, folder, sha, host, target, *, prefix=PREFIX, names=NAMES):
     target_check(host, target)
     require(re.fullmatch(r"[0-9a-f]{40}", sha))
     require(not folder.is_symlink() and folder.is_dir())
     selected = {}
     omitted = []
     total = 0
-    for name in NAMES:
+    for name in names:
         path = folder / name
         if not path.exists() and not path.is_symlink():
             omitted.append(name)
@@ -160,12 +160,12 @@ def archive(agent, folder, sha, host, target):
              {"ref": f"refs/heads/{agent.BRANCH}", "sha": base})
     def put(name, data):
         agent.private()
-        agent.put_private(f"{agent.API}/contents/{PREFIX}/{name}", {
+        agent.put_private(f"{agent.API}/contents/{prefix}/{name}", {
             "branch": agent.BRANCH, "message": "Private Self-Test evidence",
             "content": base64.b64encode(data).decode()})
     def get(name):
         agent.private()
-        result = agent.gh(f"{agent.API}/contents/{PREFIX}/{name}?ref={agent.BRANCH}")
+        result = agent.gh(f"{agent.API}/contents/{prefix}/{name}?ref={agent.BRANCH}")
         require(result["encoding"] == "base64")
         return base64.b64decode(result["content"])
     files = []
