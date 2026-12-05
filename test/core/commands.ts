@@ -178,11 +178,12 @@ export function resolve(action: string, {host, platform, emulator, id, AVD, APP,
         ? ['adb','-s',id,'install','-r','../android/app/build/outputs/apk/debug/app-debug.apk']
         : ['xcrun','simctl','install',id,`${PWD}/../ios/build/Build/Products/Debug-iphonesimulator/App.app`],
       'test.start': request('start'),
+      'test.cancel': request('cancel'),
       'audio.stop': request('stop'),
       'fixture.events': evidence('events.txt'),
       'fixture.wav': evidence('capture.wav'),
     };
-    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout(action==='test.start'?'audio.stop':action,platform)};
+    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout((action==='test.start'||action==='test.cancel')?'audio.stop':action,platform)};
   }
 
   const entry = Object.hasOwn(commands, action) ? commands[action][platform] : undefined;

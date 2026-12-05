@@ -21,6 +21,18 @@ function describe(error: unknown) {
   return String(error);
 }
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+// Read-only cache snapshots: a failed listing is not an empty directory.
+async function recorderCache() {
+  const roots = await Filesystem.readdir({ directory: Directory.Cache, path: '' });
+  const present = roots.files.some(file => file.name === 'recorder');
+  if (!present) return { present, files: [] };
+  const entries = await Filesystem.readdir({ directory: Directory.Cache, path: 'recorder' });
+  const files = await Promise.all(entries.files.map(async file => {
+    const stat = await Filesystem.stat({ directory: Directory.Cache, path: `recorder/${file.name}` });
+    return { name: file.name, size: stat.size, type: stat.type };
+  }));
+  return { present, files };
+}
 const launchMarker = 'VIVIAN_A01_HARNESS_DIAG';
 console.info(`${launchMarker} module_entered`);
 async function init() {
@@ -54,7 +66,7 @@ async function init() {
   if (!ready) throw Error(`Recorder did not become idle: ${JSON.stringify(lastReadinessError)}`);
   // Discard stale requests left by previous app instance on hot reinstall.
   for (const pending of (await Filesystem.readdir({ directory, path: folder })).files) {
-    if (pending.name === 'start.request' || pending.name === 'stop.request') {
+    if (pending.name === 'start.request' || pending.name === 'stop.request' || pending.name === 'cancel.request') {
       await Filesystem.deleteFile({ directory, path: path(pending.name) });
     }
   }
@@ -69,6 +81,7 @@ async function init() {
   }, 3000);
   const stopMark = (phase: string) => { stopPhase = phase; console.info(`${launchMarker} ${phase}`); };
   let lastPollAt = 0;
+  let lastStartAt: number | undefined;
   for (;;) {
     if (writeError) throw writeError;
     const files = (await Filesystem.readdir({ directory, path: folder })).files.map(file => file.name);
@@ -77,7 +90,7 @@ async function init() {
       lastPollAt = now;
       await record('poll', { stopPending: files.includes('stop.request') });
     }
-    for (const command of ['start', 'stop'] as const) {
+    for (const command of ['start', 'stop', 'cancel'] as const) {
       const request = `${command}.request`;
       if (!files.includes(request)) continue;
       await Filesystem.deleteFile({ directory, path: path(request) });
@@ -87,7 +100,23 @@ async function init() {
           if ((await Recorder.checkPermissions()).microphone !== 'granted') throw Error('Microphone permission not granted');
           if ((await Recorder.getState()).state !== 'idle') throw Error('Recorder is not idle');
           await Recorder.start({ auto: false, options: { input: { quality: 'medium' } } });
+          lastStartAt = performance.now();
           await record('start_resolved', { state: await Recorder.getState(), options: await Recorder.getOptions() });
+        } else if (command === 'cancel') {
+          if (lastStartAt === undefined) throw Error('Cancel without observed Start');
+          const state = await Recorder.getState();
+          const cache = await recorderCache();
+          await record('cancel_before', { state, cache, recordingMs: performance.now() - lastStartAt });
+          const result = await Recorder.cancel();
+          const resolvedAt = performance.now();
+          await record('cancel_resolved', { returnedVoid: result === undefined, state: await Recorder.getState(), cache: await recorderCache() });
+          // Bounded post-resolution observation; not a guarantee against all future events.
+          await sleep(1000);
+          const observedState = await Recorder.getState();
+          const observedCache = await recorderCache();
+          if (writeError) throw writeError;
+          await record('cancel_observed', { observedMs: performance.now() - resolvedAt, state: observedState, cache: observedCache });
+          lastStartAt = undefined;
         } else {
           // Distinguish request ingestion from native Stop completion.
           stopMark('stop_evidence_begin');
