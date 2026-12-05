@@ -339,8 +339,10 @@ export async function prepareSession(){
       owned=true;await run('platform.boot');
     }
     await run('platform.ready');pass(`iOS booted: ${ctx.id}`);
+    await run('app.build');await ios_install_ready();
+    // A booted simulator may not yet be ready for ownership-marker commands.
     if(!ownerRecord)await registerOwner('ios',IOS);
-    await run('app.build');await ios_install_ready();await ios_install();await run('permission.grant');
+    await ios_install();await run('permission.grant');
     ctx.appdata=text(requireOK(await read_action('app.container')));
     if(process.env.VIVIAN_TEST_TARGET === '1') {
       // Terminate only the installed product on the toolkit-owned simulator before clearing stale test evidence.
