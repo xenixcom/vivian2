@@ -22,7 +22,8 @@ BRANCH = f"remote-session/vivian/{RUN}-{ATTEMPT}"
 API = f"repos/{MAILBOX}"
 APP = "io.labx.vivian"
 AVD = "Vivian_API33"
-DEADLINE = time.monotonic() + 45 * 60
+LINUX_REMOTE = os.environ.get("VIVIAN_REMOTE_LINUX") == "1"
+DEADLINE = time.monotonic() + (15 if LINUX_REMOTE else 45) * 60
 MAX_BATCH = 100
 HEARTBEAT = 60
 heartbeat_seq = 0
@@ -41,6 +42,7 @@ dirty = False
 integrity_failed = False
 device = None
 boot_id = None
+linux_owner_sha256 = None
 
 
 class MailboxError(RuntimeError):
@@ -188,7 +190,7 @@ def progress():
     heartbeat_seq += 1
     log = ROOT / "test/reports/android/run.log"
     tail = ""
-    if phase in ("prepare", "a01") and log.is_file():
+    if phase in ("prepare", "a01", "test") and log.is_file():
         with log.open("rb") as f:
             f.seek(max(0, log.stat().st_size - 12000))
             tail = f.read(12000).decode(errors="replace")
@@ -323,8 +325,10 @@ def adb(*args, timeout=60, binary=False):
 
 
 def verify_device():
-    global device, boot_id
+    global device, boot_id, linux_owner_sha256
     registry = ROOT / "test/.minitools-devices.json"
+    if LINUX_REMOTE and registry.is_symlink():
+        raise RuntimeError("Unsafe Linux ownership registry")
     records = json.loads(registry.read_text())
     matches = [r for r in records if r.get("platform") == "android"
                and r.get("name") == AVD
@@ -343,6 +347,22 @@ def verify_device():
         raise RuntimeError("Cannot verify emulator identity")
     if not token or token != matches[0]["token"] or (boot_id is not None and token != boot_id):
         raise RuntimeError("Emulator boot ownership mismatch")
+    if LINUX_REMOTE:
+        record = matches[0]
+        if len(records) != 1 or not isinstance(record.get("linux"), dict):
+            raise RuntimeError("No unique retained Linux owner")
+        fingerprint = digest(json.dumps(record, sort_keys=True).encode())
+        if linux_owner_sha256 is not None and fingerprint != linux_owner_sha256:
+            raise RuntimeError("Linux ownership fingerprint changed")
+        # Use the existing read-only cross-process PulseAudio/device verifier.
+        with tempfile.TemporaryDirectory() as folder:
+            saved = Path(folder) / "owner.json"
+            saved.write_text(json.dumps(record["linux"]))
+            saved.chmod(0o600)
+            proof = invoke(["node", "test/core/experimental/linux-owner-emulator-test.mjs", "verify", str(saved)], timeout=90)
+        if proof["exit"] != 0 or "CROSS_PROCESS_MATCH" not in proof["stdout"].splitlines():
+            raise RuntimeError("Linux owner verification failed")
+        linux_owner_sha256 = fingerprint
     boot_id = token
 
 
@@ -898,11 +918,14 @@ def execute(cmd):
     op = cmd.get("op")
     if op == "shutdown":
         return {"op": op, "ok": True}
+    if LINUX_REMOTE and op in ("read", "patch", "build"):
+        verify_device()
     if op == "read":
         data = source(cmd).read_bytes()
         if len(data) > 48000:
             raise ValueError("source too large")
-        return {"op": op, "ok": True, "sha256": digest(data), "content": data.decode()}
+        return {"op": op, "ok": True, "sha256": digest(data), "content": data.decode(),
+                **({"boot_id": boot_id, "linux_owner_sha256": linux_owner_sha256} if LINUX_REMOTE else {})}
     if op == "patch":
         p = source(cmd)
         data = p.read_bytes()
@@ -914,7 +937,8 @@ def execute(cmd):
             raise ValueError("source too large")
         p.write_bytes(updated)
         dirty = True
-        return {"op": op, "ok": True, "before": digest(data), "after": digest(updated)}
+        return {"op": op, "ok": True, "before": digest(data), "after": digest(updated),
+                **({"boot_id": boot_id, "linux_owner_sha256": linux_owner_sha256} if LINUX_REMOTE else {})}
     if op in ("a01", "test"):
         case_id = "A-01" if op == "a01" else checked_case(cmd.get("case"))
         if os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
@@ -953,6 +977,8 @@ def execute(cmd):
     elif op == "build":
         dirty = True
         result = invoke(["node", "test/build-vivian.mjs", "android", "../android/gradlew"], 900)
+        if LINUX_REMOTE:
+            verify_device()
     elif op == "adb_protocol":
         verify_device()
         result = adb_protocol()
@@ -1055,6 +1081,8 @@ def execute(cmd):
         raise ValueError("unsupported command")
     if op == "test":
         result["case"] = case_id
+    if LINUX_REMOTE:
+        result["linux_owner_sha256"] = linux_owner_sha256
     return {"op": op, "ok": result["exit"] == 0 and not result.get("launch_unconfirmed"),
             "boot_id": boot_id, **result}
 
@@ -1095,8 +1123,30 @@ def deliver_pending():
         path.unlink()
 
 
+def bootstrap_linux():
+    global last_test_case, integrity_failed, last_test
+    # A real case must enter the existing Core test phase before Linux can retain.
+    # Never synthesize markTestsStarted or adopt an unrelated emulator.
+    if os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
+        raise ValueError("Linux remote bootstrap requires standalone mode")
+    case_id = checked_case(os.environ.get("VIVIAN_REMOTE_BOOTSTRAP_CASE", "A-02"))
+    if case_id == "A-01":
+        raise ValueError("Bootstrap requires a case with generic evidence declaration")
+    last_test = None
+    last_test_case = case_id
+    result = test_case(case_id)
+    if (result.get("exit") != 0 or not result.get("case_verified")
+            or not result.get("archive_complete") or not result.get("archive_readback_verified")
+            or not result.get("retained")):
+        integrity_failed = True
+        result["exit"] = 1
+    return result
+
+
 def main():
     global phase, branch_created
+    if LINUX_REMOTE and (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Linux"):
+        raise RuntimeError("Linux remote session requires Linux CI")
     private()
     base = gh(f"{API}/git/ref/heads/main")["object"]["sha"]
     gh(f"{API}/git/refs", "POST",
@@ -1106,7 +1156,9 @@ def main():
     try:
         phase = "prepare"
         progress()
-        if os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
+        if LINUX_REMOTE:
+            initial = bootstrap_linux()
+        elif os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
             initial = {"exit": 0, "mode": "managed_audio", "stdout": "Preparation owned by MiniTools adapter", "stderr": ""}
         else:
             initial = invoke(["node", "--experimental-strip-types", "../scripts/android_remote_prepare.mts"],
@@ -1118,8 +1170,12 @@ def main():
     except Exception as e:
         report_failure(e)
         raise
-    publish("ready.json", {"run": RUN, "attempt": ATTEMPT, "boot_id": boot_id,
-                           "device": device, "initial_a01": None})
+    ready = {"run": RUN, "attempt": ATTEMPT, "boot_id": boot_id,
+             "device": device, "initial_a01": None}
+    if LINUX_REMOTE:
+        ready.update(initial_test_case=last_test_case, initial_test_exit=last_test,
+                     linux_owner_sha256=linux_owner_sha256)
+    publish("ready.json", ready)
     phase = "idle"
     next_heartbeat = time.monotonic()
     for n in range(1, MAX_BATCH + 1):
