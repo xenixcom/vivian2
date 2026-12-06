@@ -347,7 +347,7 @@ class Capture(private val context: Context) {
                     val after=Process.getThreadPriority(tid)
                     Log.i(TAG,"capture_thread_priority mode=$mode " +
                         "debuggable=$debuggable before=$before after=$after tid=$tid")
-                    captureLoop(audio, encoding)
+                    captureLoop(audio, encoding, debuggable)
                 } catch (error: Exception) {
                     if (running.get()) {
                         try {
@@ -430,6 +430,7 @@ class Capture(private val context: Context) {
     private fun captureLoop(
         audio: AudioRecord,
         encoding: Int,
+        probeEnabled: Boolean,
     ) {
         val channels = audio.channelCount
 
@@ -456,6 +457,10 @@ class Capture(private val context: Context) {
             context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         } else null
         var nextSilenceCheckMs = 0L
+        // Validation-branch diagnostics only; no PCM retention or I/O per read.
+        val rawZeros = if (probeEnabled) ZeroRuns(audio.sampleRate) else null
+        val pcm16Zeros = if (probeEnabled) ZeroRuns(audio.sampleRate) else null
+        try {
         while (running.get()) {
             if (audioManager != null) {
                 val nowMs = SystemClock.elapsedRealtime()
@@ -511,7 +516,63 @@ class Capture(private val context: Context) {
 
             // Must return promptly.
             // No file I/O or blocking work here.
+            if (rawZeros != null && pcm16Zeros != null) {
+                var i = 0
+                while (i < count) {
+                    var raw = true
+                    var quantized = true
+                    for (ch in 0 until channels) {
+                        val v = floatBuffer[i + ch]
+                        raw = raw && v == 0f
+                        // PCM16 nearest integer, ties toward positive infinity;
+                        // finite values only. Unity gain / same format diagnostic.
+                        quantized = quantized && v >= -0.5f / 32768f && v < 0.5f / 32768f
+                    }
+                    rawZeros.accept(raw)
+                    pcm16Zeros.accept(quantized)
+                    i += channels
+                }
+            }
             onPCM?.invoke(floatBuffer, count)
+        }
+        } finally {
+            rawZeros?.report("raw", channels)
+            pcm16Zeros?.report("pcm16", channels)
+        }
+    }
+
+    // Frame offsets are local to each Capture instance, end-exclusive.
+    // Retain the first 64 runs of at least 1 ms; expose truncation explicitly.
+    private class ZeroRuns(private val rate: Int) {
+        private val minimum = max(1, (rate + 999) / 1000)
+        private val runs = LongArray(128)
+        private var frames = 0L
+        private var zeros = 0L
+        private var start = -1L
+        private var longRuns = 0L
+        fun accept(zero: Boolean) {
+            if (zero) {
+                if (start < 0) start = frames
+                zeros++
+            } else closeRun()
+            frames++
+        }
+        private fun closeRun() {
+            if (start >= 0 && frames - start >= minimum) {
+                if (longRuns < 64) {
+                    val offset = longRuns.toInt() * 2
+                    runs[offset] = start
+                    runs[offset + 1] = frames
+                }
+                longRuns++
+            }
+            start = -1L
+        }
+        fun report(kind: String, channels: Int) {
+            closeRun()
+            val stored = minOf(longRuns, 64).toInt()
+            val intervals = (0 until stored).joinToString(",") { "${runs[it * 2]}:${runs[it * 2 + 1]}" }
+            Log.i("VIVIAN-Recorder", "capture_zero_probe kind=$kind rate=$rate channels=$channels frames=$frames zeroFrames=$zeros minFrames=$minimum longRuns=$longRuns stored=$stored runs=$intervals")
         }
     }
 
