@@ -4,6 +4,7 @@ import { config } from '../core/config.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { readEvents } from './a01.ts';
 import { newEvents } from './a02.ts';
+import { commandWindow, assessWindowDuration } from '../core/control-window.ts';
 
 type Event = Awaited<ReturnType<typeof readEvents>>['events'][number];
 const errors = new Set(['error','command_error','entry_error','evidence_error']);
@@ -135,6 +136,32 @@ export function a03HostReference(playback:PlaybackInterval[],pause:HostInterval,
   const reference=a03Wav(Buffer.concat([a,Buffer.alloc(frames*4),b]));
   return {reference,model:{source:'HOST_COMMAND_BRACKETS',acceptance:false,assumption:'playback command intervals bound control timing, not actual captured PCM',minMs,maxMs,estimateMs,frames,uncertaintyMs:maxMs-minMs}};
 }
+// Continuous-tone control brackets are frozen before any DUT WAV read.
+// Playback command coverage is necessary, not proof of sustained SDK audio.
+export function a03ContinuousWindow(t:{start:HostInterval;pause:HostInterval;resume:HostInterval;stop:HostInterval;playback:PlaybackInterval[]}) {
+  check(t.playback.length===1&&t.playback[0].label==='continuous','invalid continuous playback');
+  const values=[t.playback[0].startMs,t.start.startMs,t.start.endMs,t.pause.startMs,t.pause.endMs,t.resume.startMs,t.resume.endMs,t.stop.startMs,t.stop.endMs,t.playback[0].endMs];
+  check(values.every((v,i)=>Number.isFinite(v)&&v>=0&&(i===0||v>=values[i-1])),'invalid continuous command ordering');
+  const before=commandWindow(t.start,t.pause),after=commandWindow(t.resume,t.stop);
+  return {source:'HOST_MONOTONIC_COMMAND_BRACKETS',acceptance:false,assumption:'Conditional on continuous active input; playback commands do not measure actual SDK acoustic onset or accepted PCM.',
+    windows:{before,after,joined:{minMs:before.minMs+after.minMs,maxMs:before.maxMs+after.maxMs}}};
+}
+export function a03WindowAssessment(model:ReturnType<typeof a03ContinuousWindow>,acoustic:Record<string,unknown>) {
+  const results:Record<string,unknown>={};
+  const durationError='active audio length differs by >5% or 150ms';
+  for(const label of ['before','after','joined'] as const)for(const channel of [0,1]){
+    const key=`${label}-${channel}`,raw=acoustic[key] as any;
+    if(!raw||!['PASS','PASS_WITH_WARNING','FAIL'].includes(raw.status)||!Array.isArray(raw.errors)||!Number.isFinite(raw.recorded?.activeDurationSec)||raw.recorded.activeDurationSec<0){results[key]={status:'UNAVAILABLE',acceptance:false};continue;}
+    const timing=assessWindowDuration(raw.recorded.activeDurationSec*1000,model.windows[label]);
+    const otherErrors=raw.errors.filter((e:unknown)=>e!==durationError);
+    const status=otherErrors.length?'OTHER_ACOUSTIC_FAILURE':timing.relation==='OUTSIDE_ALL'?'OUTSIDE_CONTROL_WINDOW':
+      raw.status==='FAIL'&&raw.errors.length===0?'UNAVAILABLE':raw.errors.includes(durationError)?
+      (timing.insideCommandWindow?'NOMINAL_REFERENCE_MISMATCH_POSSIBLE':'TIMING_INDETERMINATE'):
+      timing.relation==='AMBIGUOUS'?'TIMING_INDETERMINATE':'ORIGINAL_COMPARISON_WITHIN_LIMIT';
+    results[key]={status,originalStatus:raw.status,originalErrors:raw.errors,otherErrors,timing,acceptance:false};
+  }
+  return {model,results,acceptance:false};
+}
 export function a03AcousticPairs(first:Buffer,final:Buffer) {
   const a=pcm(first,stimulusRate,stimulusChannels), b=pcm(final,stimulusRate,stimulusChannels);
   check(b.length>a.length&&b.subarray(0,a.length).equals(a),'acoustic split requires verified PCM prefix');
@@ -234,6 +261,9 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   if(playError)throw playError;
   const hostTiming={source:'CONTINUOUS_PLAYBACK_COMMAND_BRACKETS',acceptance:false,stimulusHz:440,stimulusMs:12000,plannedRecordingMs:2000,plannedPausedMs:2200,start:start!,pause:pause!,resume:resume!,stop:stop!,playback};
   writeFileSync(`${report}/host-timing.json`,JSON.stringify(hostTiming));
+  let controlWindow:ReturnType<typeof a03ContinuousWindow>|undefined,windowError:string|undefined;
+  try{controlWindow=a03ContinuousWindow(hostTiming);}catch(e){windowError=String(e);}
+  writeFileSync(`${report}/control-window.json`,JSON.stringify(controlWindow?{model:controlWindow,acceptance:false}:{status:'UNAVAILABLE',error:windowError,acceptance:false}));
   // Preserve each successful read before another command can fail.
   const first=api.requireOK(await api.read_action('fixture.pauseFirst')).out;
   writeFileSync(`${report}/pause-first.wav`,first);
@@ -248,10 +278,12 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   if(nativeBefore!==undefined){try{const after=await nativeLog();writeFileSync(`${report}/native-after.log`,after);segmentEvidence=collectAndroidFrameDiagnostics(nativeBefore,after,result,fresh.find(e=>e.event==='data')!.value.uri);writeFileSync(`${report}/segment-frames.json`,JSON.stringify(segmentEvidence));}catch(e){diagnosticError=String(e);}}
   const acoustic=await a03CompareAudio(api,report,first,final,undefined,true);
   writeFileSync(`${report}/acoustic.json`,JSON.stringify(acoustic));
+  const windowAssessment=controlWindow?a03WindowAssessment(controlWindow,acoustic):{status:'UNAVAILABLE',error:windowError,acceptance:false};
+  writeFileSync(`${report}/control-window.json`,JSON.stringify(windowAssessment));
   api.log(`[A-03] acoustic development results: ${JSON.stringify(Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])))}\n`);
   // Do not certify all accepted frames or the absence of post-Resume fake fill
   // using only committed-prefix/size evidence. Keep this development gate closed.
-  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',diagnosticMode:'CONTINUOUS_440HZ',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','host-timing.json','paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
+  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',diagnosticMode:'CONTINUOUS_440HZ',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','host-timing.json','control-window.json','paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
   api.log(`[A-03] checkpoint gate verified: ${JSON.stringify(result)}\n`);
   return {deferredFailure:'A-03: checkpoint gate passed; independent live continuity/no-makeup evidence pending (DUT diagnostics are not acceptance)'};
 }}]} satisfies TestCase;

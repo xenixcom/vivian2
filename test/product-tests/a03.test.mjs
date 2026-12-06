@@ -117,6 +117,8 @@ async function exerciseEvidenceReads(failedIndex,throwRead=false){
     if(action==='fixture.events')return result(0,Buffer.from(events.map(event=>JSON.stringify(event)).join('\n')+'\n'));
     if(action==='diagnostics.recorderFrames')return result();
     const i=reads.indexOf(action);assert.equal(i,seen.length);seen.push(action);
+    const reportDir=readdirSync('reports/android').find(n=>n.startsWith('a03-')&&!n.endsWith('.wav'));
+    const frozen=JSON.parse(readFileSync(join('reports/android',reportDir,'control-window.json'),'utf8'));assert.equal(frozen.acceptance,false);assert.equal('results' in frozen,false);
     if(i===failedIndex){if(throwRead)throw Error('injected read rejection');return result(7,Buffer.from('partial bytes'));}
     return result(0,buffers[i]);
    },
@@ -132,7 +134,7 @@ async function exerciseEvidenceReads(failedIndex,throwRead=false){
   for(let i=0;i<3;i++){const file=join(report,names[i]);assert.equal(existsSync(file),i<saved,names[i]);if(i<saved)assert.deepEqual(readFileSync(file),buffers[i]);}
   const evidence=join(report,'evidence.json');
   assert.equal(existsSync(evidence),failedIndex===-1);
-  if(failedIndex===-1){const obj=JSON.parse(readFileSync(evidence,'utf8'));assert.equal(obj.status,'INCOMPLETE');assert.equal(obj.checkpointGate,'PASS');assert(Object.values(obj.acousticStatuses).every(s=>s==='UNAVAILABLE'));}
+  if(failedIndex===-1){const obj=JSON.parse(readFileSync(evidence,'utf8'));assert.equal(obj.status,'INCOMPLETE');assert.equal(obj.checkpointGate,'PASS');assert(Object.values(obj.acousticStatuses).every(s=>s==='UNAVAILABLE'));assert(obj.required.includes('control-window.json'));assert.equal(JSON.parse(readFileSync(join(report,'control-window.json'),'utf8')).acceptance,false);}
  }finally{process.chdir(cwd);if(old===undefined)delete process.env.VIVIAN_TEST_TARGET;else process.env.VIVIAN_TEST_TARGET=old;rmSync(dir,{recursive:true,force:true});}
 }
 test('A03 evidence: first read failure preserves no fabricated file',()=>exerciseEvidenceReads(0));
@@ -140,3 +142,21 @@ test('A03 evidence: second read failure preserves first exact WAV',()=>exerciseE
 test('A03 evidence: final read failure preserves both exact paused WAVs',()=>exerciseEvidenceReads(2));
 test('A03 evidence: final read rejection preserves both exact paused WAVs',()=>exerciseEvidenceReads(2,true));
 test('A03 evidence: all reads saved, original acceptance stays incomplete',()=>exerciseEvidenceReads(-1));
+
+// Independent host bounds: Q-03 is evaluated over possible references, not a DUT-derived midpoint.
+import {commandWindow,assessWindowDuration} from '../core/control-window.ts';
+import {a03ContinuousWindow,a03WindowAssessment} from '../tests/a03.ts';
+const continuousTimeline=()=>({start:{startMs:1000,endMs:1350},pause:{startMs:3350,endMs:3650},resume:{startMs:5850,endMs:6150},stop:{startMs:8150,endMs:8500},playback:[{label:'continuous',startMs:0,endMs:12000}]});
+const continuousModel=()=>a03ContinuousWindow(continuousTimeline());
+const lengthError='active audio length differs by >5% or 150ms';
+const acousticResult=(ms,errors=[lengthError])=>({status:errors.length?'FAIL':'PASS',errors,recorded:{activeDurationSec:ms/1000}});
+test('continuous host windows derive independent ranges and exclude paused wall time',()=>{const m=continuousModel();assert.deepEqual(m.windows,{before:{minMs:2000,maxMs:2650},after:{minMs:2000,maxMs:2650},joined:{minMs:4000,maxMs:5300}});assert.equal(m.acceptance,false);});
+test('Q03 interval broad enough for timing uncertainty cannot grant pass',()=>{const r=assessWindowDuration(2260,continuousModel().windows.before);assert.equal(r.relation,'AMBIGUOUS');assert.equal(r.insideCommandWindow,true);assert.equal(r.guaranteed,null);assert.equal(r.acceptance,false);});
+test('Q03 narrow window uses unchanged 150ms floor',()=>{assert.equal(assessWindowDuration(2150,{minMs:2000,maxMs:2000}).relation,'WITHIN_ALL');assert.equal(assessWindowDuration(2151,{minMs:2000,maxMs:2000}).relation,'OUTSIDE_ALL');});
+test('Q03 long window uses unchanged five percent',()=>{assert.equal(assessWindowDuration(6300,{minMs:6000,maxMs:6000}).relation,'WITHIN_ALL');assert.equal(assessWindowDuration(6301,{minMs:6000,maxMs:6000}).relation,'OUTSIDE_ALL');});
+for(const [label,mutate] of [['playback ends early',t=>t.playback[0].endMs=8000],['wrong label',t=>t.playback[0].label='after'],['nonfinite clock',t=>t.resume.endMs=NaN],['overlap',t=>t.resume.startMs=3500],['unresolved recording interval',t=>t.pause.startMs=t.start.endMs]])test(`reject invalid continuous timing: ${label}`,()=>{const t=continuousTimeline();mutate(t);assert.throws(()=>a03ContinuousWindow(t));});
+test('invalid observed duration and invalid windows rejected',()=>{for(const n of [NaN,Infinity,-1])assert.throws(()=>assessWindowDuration(n,{minMs:2000,maxMs:2650}));assert.throws(()=>commandWindow({startMs:0,endMs:2},{startMs:1,endMs:3}));assert.throws(()=>assessWindowDuration(2000,{minMs:2650,maxMs:2000}));});
+test('nominal duration failure compatible with host window remains diagnostic only',()=>{const raw={'before-0':acousticResult(2260)};const old=structuredClone(raw);const r=a03WindowAssessment(continuousModel(),raw);assert.equal(r.results['before-0'].status,'NOMINAL_REFERENCE_MISMATCH_POSSIBLE');assert.equal(r.results['before-0'].originalStatus,'FAIL');assert.equal(r.results['before-0'].acceptance,false);assert.deepEqual(raw,old);});
+for(const [label,ms] of [['missing content',1200],['extra paused PCM',7000]])test(`timing cannot excuse ${label}`,()=>{const r=a03WindowAssessment(continuousModel(),{'joined-0':acousticResult(ms)});assert.equal(r.results['joined-0'].status,'OUTSIDE_CONTROL_WINDOW');});
+test('other acoustic errors are not suppressed by host timing',()=>{const r=a03WindowAssessment(continuousModel(),{'after-0':acousticResult(2240,[lengthError,'frequency-spectrum similarity below 0.93'])});assert.equal(r.results['after-0'].status,'OTHER_ACOUSTIC_FAILURE');assert.deepEqual(r.results['after-0'].otherErrors,['frequency-spectrum similarity below 0.93']);});
+test('missing or nonfinite comparator data cannot become timing success',()=>{const r=a03WindowAssessment(continuousModel(),{'before-0':acousticResult(NaN)});assert(Object.values(r.results).every(x=>x.status==='UNAVAILABLE'&&x.acceptance===false));});
