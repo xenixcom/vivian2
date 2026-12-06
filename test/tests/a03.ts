@@ -142,9 +142,15 @@ export function a03AcousticPairs(first:Buffer,final:Buffer) {
   return {before:{reference:stimuli.before,capture:first},after:{reference:stimuli.after,capture:a03Wav(b.subarray(a.length))},joined:{reference:a03Wav(Buffer.concat([pcm(stimuli.before,stimulusRate,stimulusChannels),pcm(stimuli.after,stimulusRate,stimulusChannels)])),capture:final}};
 }
 // Reuse the specification's audio.ts; do not derive a numerical oracle from the DUT.
-export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer,timedReference?:Buffer) {
+export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer,timedReference?:Buffer,continuous=false) {
   const results:Record<string,unknown>={};
-  const pairs={...a03AcousticPairs(first,final),...(timedReference?{timed:{reference:timedReference,capture:final}}:{})};
+  const original=a03AcousticPairs(first,final);
+  const tone= a03Stimuli().before;
+  const pairs=continuous?{
+    before:{reference:tone,capture:first},
+    after:{reference:tone,capture:original.after.capture},
+    joined:{reference:a03Wav(Buffer.concat([pcm(tone,44100,2),pcm(tone,44100,2)])),capture:final}
+  }:{...original,...(timedReference?{timed:{reference:timedReference,capture:final}}:{})};
   for(const [label,pair] of Object.entries(pairs)){
     const ref=`${report}/ref-${label}.wav`, captured=`${report}/segment-${label==='timed'?'joined':label}.wav`;
     writeFileSync(ref,pair.reference);
@@ -183,31 +189,50 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   let diagnosticError:string|undefined;
   if(api.platform==='android'){try{nativeBefore=await nativeLog();}catch(e){diagnosticError=String(e);}}
   if(nativeBefore!==undefined)writeFileSync(`${report}/native-before.log`,nativeBefore);
-  const stimuli=a03Stimuli();
-  for(const [label,wav] of Object.entries(stimuli)){
-    writeFileSync(`reports/${api.platform}/a03-stimulus-${label}.wav`,wav);
+  // Diagnostic experiment only: one 12-second continuous 440 Hz tone.
+  // All control timings are predeclared; no adjustment based on recorded output.
+  const wave=Buffer.alloc(stimulusRate*12*4);
+  for(let i=0;i<stimulusRate*12;i++){
+    const gain=Math.min(1,i/(stimulusRate/50),(stimulusRate*12-1-i)/(stimulusRate/50));
+    const v=Math.round(8192*gain*Math.sin(2*Math.PI*440*i/stimulusRate));
+    wave.writeInt16LE(v,i*4);wave.writeInt16LE(v,i*4+2);
   }
-  writeFileSync(`${report}/paused-stimulus.wav`,stimuli.paused);
-  const playback: {label:string;startMs:number;endMs:number;startedAt:string}[]=[];
-  const play=async(label:'before'|'paused'|'after')=>{
-    const startedAt=new Date().toISOString(),startMs=performance.now();
-    await api.run(`test.audio.${label}`);
-    playback.push({label,startMs,endMs:performance.now(),startedAt});
+  const source=a03Wav(wave);
+  writeFileSync(`reports/${api.platform}/a03-stimulus-before.wav`,source);
+  // Existing archive slot retains the exact single stimulus, including paused interval.
+  writeFileSync(`${report}/paused-stimulus.wav`,source);
+  const playback:{label:string;startMs:number;endMs:number;startedAt:string}[]=[];
+  const startedAt=new Date().toISOString(),startMs=performance.now();
+  let done=false,playError:unknown;
+  const player=api.run('test.audio.before').then(()=>{done=true;},e=>{done=true;playError=e;}).finally(()=>{
+    playback.push({label:'continuous',startMs,endMs:performance.now(),startedAt});
     writeFileSync(`${report}/playback.json`,JSON.stringify(playback));
-  };
-  await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');await play('before');
-  const transition=async(action:'pause'|'resume')=>{
-    const startMs=performance.now();await api.run(`test.${action}`);await awaitFresh(api,report,baseline,`${action}_resolved`);
+  });
+  const transition=async(action:'start'|'pause'|'resume'|'stop')=>{
+    const startMs=performance.now();
+    await api.run(action==='stop'?'audio.stop':`test.${action}`);
+    await awaitFresh(api,report,baseline,`${action}_resolved`);
     return {startMs,endMs:performance.now()};
   };
-  const pause=await transition('pause');
-  const pausedAt=performance.now();await play('paused');await api.sleep(Math.max(0,2000-(performance.now()-pausedAt)));
-  const resume=await transition('resume');await play('after');
-  await api.run('audio.stop');await awaitFresh(api,report,baseline,'stop_resolved');await awaitFresh(api,report,baseline,'wav_saved');
-  let timedReference:Buffer|undefined;
-  let hostTiming:Record<string,unknown>={pause,resume,playback,source:'HOST_COMMAND_BRACKETS',acceptance:false};
-  try{const timed=a03HostReference(playback,pause,resume);timedReference=timed.reference;writeFileSync(`${report}/ref-timed.wav`,timedReference);hostTiming={...hostTiming,...timed.model};}
-  catch(e){hostTiming={...hostTiming,error:String(e)};}
+  let start:HostInterval,pause:HostInterval,resume:HostInterval,stop:HostInterval;
+  try{
+    await api.sleep(1000);
+    check(!done,'continuous playback ended before start');
+    start=await transition('start');
+    await api.sleep(2000);
+    check(!done,'continuous playback ended before pause');
+    pause=await transition('pause');
+    await api.sleep(2200);
+    check(!done,'continuous playback ended before resume');
+    resume=await transition('resume');
+    await api.sleep(2000);
+    check(!done,'continuous playback ended before stop');
+    stop=await transition('stop');
+    await awaitFresh(api,report,baseline,'wav_saved');
+    check(!done,'continuous playback ended before stop acknowledgement');
+  } finally {await player;}
+  if(playError)throw playError;
+  const hostTiming={source:'CONTINUOUS_PLAYBACK_COMMAND_BRACKETS',acceptance:false,stimulusHz:440,stimulusMs:12000,plannedRecordingMs:2000,plannedPausedMs:2200,start:start!,pause:pause!,resume:resume!,stop:stop!,playback};
   writeFileSync(`${report}/host-timing.json`,JSON.stringify(hostTiming));
   const first=api.requireOK(await api.read_action('fixture.pauseFirst')).out,second=api.requireOK(await api.read_action('fixture.pauseSecond')).out,final=api.requireOK(await api.read_action('fixture.wav')).out;
   writeFileSync(`${report}/pause-first.wav`,first);writeFileSync(`${report}/pause-second.wav`,second);writeFileSync(`${report}/capture.wav`,final);
@@ -216,12 +241,12 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   const result=verifyPauseEvents(fresh,first,second,final);
   let segmentEvidence;
   if(nativeBefore!==undefined){try{const after=await nativeLog();writeFileSync(`${report}/native-after.log`,after);segmentEvidence=collectAndroidFrameDiagnostics(nativeBefore,after,result,fresh.find(e=>e.event==='data')!.value.uri);writeFileSync(`${report}/segment-frames.json`,JSON.stringify(segmentEvidence));}catch(e){diagnosticError=String(e);}}
-  const acoustic=await a03CompareAudio(api,report,first,final,timedReference);
+  const acoustic=await a03CompareAudio(api,report,first,final,undefined,true);
   writeFileSync(`${report}/acoustic.json`,JSON.stringify(acoustic));
   api.log(`[A-03] acoustic development results: ${JSON.stringify(Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])))}\n`);
   // Do not certify all accepted frames or the absence of post-Resume fake fill
   // using only committed-prefix/size evidence. Keep this development gate closed.
-  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','host-timing.json',...(timedReference?['ref-timed.wav']:[]),'paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
+  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',diagnosticMode:'CONTINUOUS_440HZ',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','host-timing.json','paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
   api.log(`[A-03] checkpoint gate verified: ${JSON.stringify(result)}\n`);
   return {deferredFailure:'A-03: checkpoint gate passed; independent live continuity/no-makeup evidence pending (DUT diagnostics are not acceptance)'};
 }}]} satisfies TestCase;
