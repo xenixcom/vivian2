@@ -506,7 +506,7 @@ def case_evidence_files(base, report, case_id):
         obj = json.loads(declaration.read_text())
         names = obj.get("required") if isinstance(obj, dict) else None
         if (not isinstance(obj, dict) or obj.get("schema") != 1 or obj.get("case") != case_id
-                or obj.get("status") not in ("PASS", "PASS_WITH_WARNING")
+                or obj.get("status") not in ("PASS", "PASS_WITH_WARNING", "FAIL", "INCOMPLETE")
                 or not isinstance(names, list) or not 1 <= len(names) <= 31
                 or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", n)
                            and n not in {"run.log", "manifest.json", "evidence.json"} for n in names)
