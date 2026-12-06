@@ -40,3 +40,36 @@ for(const [label,mutate,issue] of [
 for(const [label,mutate] of [['extra segment',x=>x.lines.splice(2,0,writer(1,1))],['mixed pid',x=>x.lines[3]=x.lines[3].replace('1234 1235','9999 1235')],['wrong order',x=>[x.lines[1],x.lines[2]]=[x.lines[2],x.lines[1]]]])test(`reject unscoped diagnostic ${label}`,()=>{const x=diag();mutate(x);assert.throws(()=>verifyFrames(x),/A-03:/);});
 test('reject native truncated history',()=>{const x=diag();assert.throws(()=>collectAndroidFrameDiagnostics(x.before,x.lines.join('\n'),x.wav,uri),/history replaced or truncated/);});
 test('native logcat action product Android only',()=>{const old=process.env.VIVIAN_TEST_TARGET,c={host:'linux',platform:'android',emulator:'emulator',id:'emulator-5554',AVD:'test',APP:'io.labx.vivian',gradle:'gradle',appdata:'/fixture'};try{process.env.VIVIAN_TEST_TARGET='1';assert.deepEqual(resolve('diagnostics.recorderFrames',c).argv,['adb','-s','emulator-5554','logcat','-d','-v','threadtime','-s','VIVIAN-Recorder:I','*:S']);assert.throws(()=>resolve('diagnostics.recorderFrames',{...c,APP:'io.labx.minitools.probe'}),/UNSUPPORTED/);assert.throws(()=>resolve('diagnostics.recorderFrames',{...c,host:'darwin',platform:'ios'}),/UNSUPPORTED/);}finally{if(old===undefined)delete process.env.VIVIAN_TEST_TARGET;else process.env.VIVIAN_TEST_TARGET=old;}});
+
+// Real specification comparator, with independently generated test inputs; no emulator.
+import {a03Wav,a03Stimuli,a03AcousticPairs,a03CompareAudio} from '../tests/a03.ts';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+const stimuli=a03Stimuli(), bytes=w=>w.subarray(44), concatWav=(...a)=>a03Wav(Buffer.concat(a.map(bytes)));
+test('deterministic independent stimulus identities and exact lengths',()=>{
+ for(const [name,w] of Object.entries(stimuli)){assert.equal(w.length,44+44100*2*4,name);assert.deepEqual(w,a03Stimuli()[name]);}
+ assert.notDeepEqual(stimuli.before,stimuli.paused);assert.notDeepEqual(stimuli.before,stimuli.after);assert.notDeepEqual(stimuli.paused,stimuli.after);
+});
+test('acoustic split preserves actual PCM not resynthesized output',()=>{
+ const final=concatWav(stimuli.before,stimuli.after),p=a03AcousticPairs(stimuli.before,final);
+ assert.deepEqual(p.before.capture,stimuli.before);assert.deepEqual(p.after.capture,stimuli.after);assert.deepEqual(p.joined.capture,final);assert.deepEqual(p.joined.reference,final);
+ assert.throws(()=>a03AcousticPairs(stimuli.before,concatWav(stimuli.paused,stimuli.after)),/prefix/);
+});
+test('stimulus playback inherits owned sink, volume and timeout; rejects arbitrary action',()=>{
+ const old=process.env.VIVIAN_TEST_TARGET;process.env.VIVIAN_TEST_TARGET='1';
+ try {const c={host:'linux',platform:'android',emulator:'emulator',id:'emulator-5554',AVD:'test',APP:'io.labx.vivian',gradle:'gradle',appdata:'/fixture',audioSink:'owned_sink'};
+  for(const name of ['before','paused','after']){const standard=resolve('audio.play',c),a=resolve(`test.audio.${name}`,c);assert.deepEqual(a.argv,[...standard.argv.slice(0,-1),`reports/android/a03-stimulus-${name}.wav`]);assert.equal(a.seconds,standard.seconds);}
+  assert.throws(()=>resolve('test.audio.paused',{...c,audioSink:undefined}),/audio not prepared/);
+  assert.throws(()=>resolve('test.audio.other',c),/UNSUPPORTED/);assert.throws(()=>resolve('test.audio.before',{...c,APP:'io.labx.minitools.probe'}),/UNSUPPORTED/);
+ }finally{if(old===undefined)delete process.env.VIVIAN_TEST_TARGET;else process.env.VIVIAN_TEST_TARGET=old;}
+});
+async function acoustic(final){const dir=mkdtempSync(join(tmpdir(),'a03-compare-'));try{
+ const result=await a03CompareAudio({audioAnalysisTimeout:60,async limit(timeout,argv){const p=spawnSync(argv[0],argv.slice(1),{cwd:new URL('../',import.meta.url),timeout:timeout*1000});return {code:p.status??1,out:p.stdout??Buffer.alloc(0),err:p.stderr??Buffer.alloc(0)};}},dir,stimuli.before,final);
+ return result;
+ }finally{rmSync(dir,{recursive:true,force:true});}}
+test('existing audio.ts accepts known correct before/after/joined on both channels',async()=>{const a=await acoustic(concatWav(stimuli.before,stimuli.after));assert.equal(Object.keys(a).length,6);for(const [k,v] of Object.entries(a))assert.ok(['PASS','PASS_WITH_WARNING'].includes(v.status),`${k}: ${JSON.stringify(v)}`);});
+test('existing audio.ts rejects fake paused audio in final output',async()=>{const a=await acoustic(concatWav(stimuli.before,stimuli.paused,stimuli.after));assert.equal(a['joined-0'].status,'FAIL');assert.equal(a['joined-1'].status,'FAIL');});
+test('existing audio.ts rejects fake zero-filled pause between live segments',async()=>{const zero=a03Wav(Buffer.alloc(44100*2*4));const a=await acoustic(concatWav(stimuli.before,zero,stimuli.after));assert.equal(a['joined-0'].status,'FAIL');assert.equal(a['joined-1'].status,'FAIL');});
+test('existing audio.ts rejects wrong resumed content',async()=>{const a=await acoustic(concatWav(stimuli.before,stimuli.paused));assert.equal(a['after-0'].status,'FAIL');assert.equal(a['after-1'].status,'FAIL');});
