@@ -89,3 +89,54 @@ async function compareTimed(final){const dir=mkdtempSync(join(tmpdir(),'a03-timi
 test('actual comparator distinguishes predeclared control gap from zero-gap reference',async()=>{const a=await compareTimed(timedRef().reference);for(const c of [0,1]){assert.ok(['PASS','PASS_WITH_WARNING'].includes(a[`timed-${c}`].status));assert.equal(a[`joined-${c}`].status,'FAIL');}});
 test('timed comparison still rejects two seconds of fake zero fill',async()=>{const a=await compareTimed(concatWav(stimuli.before,a03Wav(Buffer.alloc((11025+88200)*4)),stimuli.after));for(const c of [0,1])assert.equal(a[`timed-${c}`].status,'FAIL');});
 test('timed comparison still rejects recording the paused stimulus',async()=>{const a=await compareTimed(concatWav(stimuli.before,stimuli.paused,a03Wav(Buffer.alloc(11025*4)),stimuli.after));for(const c of [0,1])assert.equal(a[`timed-${c}`].status,'FAIL');});
+
+// Exercise the actual case entry with deterministic API responses, not a duplicate save implementation.
+import a03Case from '../tests/a03.ts';
+import {mkdirSync, readdirSync, existsSync} from 'node:fs';
+import {requireOK as requireSessionOK} from '../core/session.ts';
+const reads=['fixture.pauseFirst','fixture.pauseSecond','fixture.wav'];
+const names=['pause-first.wav','pause-second.wav','capture.wav'];
+async function exerciseEvidenceReads(failedIndex,throwRead=false){
+ const dir=mkdtempSync(join(tmpdir(),'a03-evidence-')),cwd=process.cwd(),old=process.env.VIVIAN_TEST_TARGET;
+ const x=eventsFixture(),buffers=[x.first,x.second,x.final],events=[e('ready')],seen=[];
+ let release;const playback=new Promise(resolve=>{release=resolve;});
+ const result=(code=0,out=Buffer.alloc(0))=>({code,out,err:Buffer.alloc(0)});
+ try{
+  process.chdir(dir);process.env.VIVIAN_TEST_TARGET='1';mkdirSync('reports/android',{recursive:true});
+  const api={platform:'android',caseIds:new Set(),audioAnalysisTimeout:60,log(){},wait_pid:async()=>{},sleep:async()=>{},fail(message){throw Error(message);},requireOK:requireSessionOK,
+   async run(action){
+    if(action==='app.start')return;
+    if(action==='test.audio.before')return playback;
+    if(action==='test.start')events.push(...x.events.slice(0,2));
+    else if(action==='test.pause')events.push(...x.events.slice(2,4));
+    else if(action==='test.resume')events.push(...x.events.slice(4,7));
+    else if(action==='audio.stop'){events.push(...x.events.slice(7));setImmediate(release);}
+    else throw Error('unexpected action '+action);
+   },
+   async read_action(action){
+    if(action==='fixture.events')return result(0,Buffer.from(events.map(event=>JSON.stringify(event)).join('\n')+'\n'));
+    if(action==='diagnostics.recorderFrames')return result();
+    const i=reads.indexOf(action);assert.equal(i,seen.length);seen.push(action);
+    if(i===failedIndex){if(throwRead)throw Error('injected read rejection');return result(7,Buffer.from('partial bytes'));}
+    return result(0,buffers[i]);
+   },
+   // The comparator is not under test here. Its unavailable status must not become acceptance.
+   async limit(){return result(19);}
+  };
+  const call=a03Case.steps[0].run(api);
+  if(failedIndex===-1){const status=await call;assert.match(status.deferredFailure,/independent live continuity\/no-makeup evidence pending/);}
+  else await assert.rejects(call,throwRead?/injected read rejection/:error=>error.code===7);
+  const dirs=readdirSync('reports/android',{withFileTypes:true}).filter(d=>d.isDirectory()&&d.name.startsWith('a03-'));assert.equal(dirs.length,1);
+  const report=join('reports/android',dirs[0].name),saved=failedIndex===-1?3:failedIndex;
+  assert.deepEqual(seen,reads.slice(0,failedIndex===-1?3:failedIndex+1));
+  for(let i=0;i<3;i++){const file=join(report,names[i]);assert.equal(existsSync(file),i<saved,names[i]);if(i<saved)assert.deepEqual(readFileSync(file),buffers[i]);}
+  const evidence=join(report,'evidence.json');
+  assert.equal(existsSync(evidence),failedIndex===-1);
+  if(failedIndex===-1){const obj=JSON.parse(readFileSync(evidence,'utf8'));assert.equal(obj.status,'INCOMPLETE');assert.equal(obj.checkpointGate,'PASS');assert(Object.values(obj.acousticStatuses).every(s=>s==='UNAVAILABLE'));}
+ }finally{process.chdir(cwd);if(old===undefined)delete process.env.VIVIAN_TEST_TARGET;else process.env.VIVIAN_TEST_TARGET=old;rmSync(dir,{recursive:true,force:true});}
+}
+test('A03 evidence: first read failure preserves no fabricated file',()=>exerciseEvidenceReads(0));
+test('A03 evidence: second read failure preserves first exact WAV',()=>exerciseEvidenceReads(1));
+test('A03 evidence: final read failure preserves both exact paused WAVs',()=>exerciseEvidenceReads(2));
+test('A03 evidence: final read rejection preserves both exact paused WAVs',()=>exerciseEvidenceReads(2,true));
+test('A03 evidence: all reads saved, original acceptance stays incomplete',()=>exerciseEvidenceReads(-1));

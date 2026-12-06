@@ -234,8 +234,13 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   if(playError)throw playError;
   const hostTiming={source:'CONTINUOUS_PLAYBACK_COMMAND_BRACKETS',acceptance:false,stimulusHz:440,stimulusMs:12000,plannedRecordingMs:2000,plannedPausedMs:2200,start:start!,pause:pause!,resume:resume!,stop:stop!,playback};
   writeFileSync(`${report}/host-timing.json`,JSON.stringify(hostTiming));
-  const first=api.requireOK(await api.read_action('fixture.pauseFirst')).out,second=api.requireOK(await api.read_action('fixture.pauseSecond')).out,final=api.requireOK(await api.read_action('fixture.wav')).out;
-  writeFileSync(`${report}/pause-first.wav`,first);writeFileSync(`${report}/pause-second.wav`,second);writeFileSync(`${report}/capture.wav`,final);
+  // Preserve each successful read before another command can fail.
+  const first=api.requireOK(await api.read_action('fixture.pauseFirst')).out;
+  writeFileSync(`${report}/pause-first.wav`,first);
+  const second=api.requireOK(await api.read_action('fixture.pauseSecond')).out;
+  writeFileSync(`${report}/pause-second.wav`,second);
+  const final=api.requireOK(await api.read_action('fixture.wav')).out;
+  writeFileSync(`${report}/capture.wav`,final);
   const r=await readEvents(api,report);if(r.failure||r.exitCode)api.fail('A-03: final event read failed');
   const fresh=newEvents(baseline,r.events);
   const result=verifyPauseEvents(fresh,first,second,final);
