@@ -779,12 +779,15 @@ class Recorder : Service() {
                     while (true) {
                         if (writerCancel) break
 
+                        // Observe producer completion before polling: a final flush may
+                        // publish data after an empty poll.
+                        val endBeforeDrain = writerEnd
                         val count = consumer.drain(16)
 
                         encodedFrames.set(consumer.outputFrames())
 
                         if (count == 0) {
-                            if (writerEnd) break
+                            if (endBeforeDrain) break
                             // Empty RingBuffer is not an end-of-session checkpoint.
                             consumer.checkpoint()
                             Thread.sleep(5L)
