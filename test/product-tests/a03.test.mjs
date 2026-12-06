@@ -98,12 +98,12 @@ const reads=['fixture.pauseFirst','fixture.pauseSecond','fixture.wav'];
 const names=['pause-first.wav','pause-second.wav','capture.wav'];
 async function exerciseEvidenceReads(failedIndex,throwRead=false){
  const dir=mkdtempSync(join(tmpdir(),'a03-evidence-')),cwd=process.cwd(),old=process.env.VIVIAN_TEST_TARGET;
- const x=eventsFixture(),buffers=[x.first,x.second,x.final],events=[e('ready')],seen=[];
+ const x=eventsFixture(),buffers=[x.first,x.second,x.final],events=[e('ready')],seen=[],sleeps=[];
  let release;const playback=new Promise(resolve=>{release=resolve;});
  const result=(code=0,out=Buffer.alloc(0))=>({code,out,err:Buffer.alloc(0)});
  try{
   process.chdir(dir);process.env.VIVIAN_TEST_TARGET='1';mkdirSync('reports/android',{recursive:true});
-  const api={platform:'android',caseIds:new Set(),audioAnalysisTimeout:60,log(){},wait_pid:async()=>{},sleep:async()=>{},fail(message){throw Error(message);},requireOK:requireSessionOK,
+  const api={platform:'android',caseIds:new Set(),audioAnalysisTimeout:60,log(){},wait_pid:async()=>{},sleep:async(ms)=>{sleeps.push(ms);},fail(message){throw Error(message);},requireOK:requireSessionOK,
    async run(action){
     if(action==='app.start')return;
     if(action==='test.audio.before')return playback;
@@ -132,6 +132,10 @@ async function exerciseEvidenceReads(failedIndex,throwRead=false){
   const report=join('reports/android',dirs[0].name),saved=failedIndex===-1?3:failedIndex;
   assert.deepEqual(seen,reads.slice(0,failedIndex===-1?3:failedIndex+1));
   for(let i=0;i<3;i++){const file=join(report,names[i]);assert.equal(existsSync(file),i<saved,names[i]);if(i<saved)assert.deepEqual(readFileSync(file),buffers[i]);}
+  assert.deepEqual(sleeps,[1000,10000,5000,10000]);
+  const timing=JSON.parse(readFileSync(join(report,'host-timing.json'),'utf8'));
+  assert.equal(timing.plannedRecordingMs,10000);assert.equal(timing.plannedPausedMs,5000);assert.equal(timing.stimulusMs,32000);
+  assert.equal(readFileSync(join(report,'paused-stimulus.wav')).length,44+32000*176.4);
   const evidence=join(report,'evidence.json');
   assert.equal(existsSync(evidence),failedIndex===-1);
   if(failedIndex===-1){const obj=JSON.parse(readFileSync(evidence,'utf8'));assert.equal(obj.status,'INCOMPLETE');assert.equal(obj.checkpointGate,'PASS');assert(Object.values(obj.acousticStatuses).every(s=>s==='UNAVAILABLE'));assert(obj.required.includes('control-window.json'));assert.equal(JSON.parse(readFileSync(join(report,'control-window.json'),'utf8')).acceptance,false);}
@@ -160,3 +164,20 @@ test('nominal duration failure compatible with host window remains diagnostic on
 for(const [label,ms] of [['missing content',1200],['extra paused PCM',7000]])test(`timing cannot excuse ${label}`,()=>{const r=a03WindowAssessment(continuousModel(),{'joined-0':acousticResult(ms)});assert.equal(r.results['joined-0'].status,'OUTSIDE_CONTROL_WINDOW');});
 test('other acoustic errors are not suppressed by host timing',()=>{const r=a03WindowAssessment(continuousModel(),{'after-0':acousticResult(2240,[lengthError,'frequency-spectrum similarity below 0.93'])});assert.equal(r.results['after-0'].status,'OTHER_ACOUSTIC_FAILURE');assert.deepEqual(r.results['after-0'].otherErrors,['frequency-spectrum similarity below 0.93']);});
 test('missing or nonfinite comparator data cannot become timing success',()=>{const r=a03WindowAssessment(continuousModel(),{'before-0':acousticResult(NaN)});assert(Object.values(r.results).every(x=>x.status==='UNAVAILABLE'&&x.acceptance===false));});
+
+// Extended continuous diagnostic; keep the original short independent PCM tests.
+import {A03_CONTINUOUS_PLAN,a03ContinuousTone} from '../tests/a03.ts';
+test('extended diagnostic has fixed 10/5/10 second plan and 32 second source',()=>{
+ assert.deepEqual(A03_CONTINUOUS_PLAN,{recordingMs:10000,pausedMs:5000,playbackMs:32000,leadMs:1000,frequencyHz:440});
+ const source=a03ContinuousTone(A03_CONTINUOUS_PLAN.playbackMs);assert.equal(source.length,5644844);
+ const tone=a03ContinuousTone(A03_CONTINUOUS_PLAN.recordingMs);assert.equal(tone.length,1764044);
+ assert.throws(()=>a03ContinuousTone(120000));
+});
+async function extendedCompare(first,final){const dir=mkdtempSync(join(tmpdir(),'a03-extended-'));try{
+ const result=await a03CompareAudio({audioAnalysisTimeout:60,async limit(timeout,argv){const p=spawnSync(argv[0],argv.slice(1),{cwd:new URL('../',import.meta.url),timeout:timeout*1000});return {code:p.status??1,out:p.stdout??Buffer.alloc(0),err:p.stderr??Buffer.alloc(0)};}},dir,first,final,undefined,true);
+ assert.equal(readFileSync(join(dir,'ref-before.wav')).length,1764044);assert.equal(readFileSync(join(dir,'ref-after.wav')).length,1764044);assert.equal(readFileSync(join(dir,'ref-joined.wav')).length,3528044);
+ return result;
+ }finally{rmSync(dir,{recursive:true,force:true});}}
+test('actual comparator accepts correct extended continuous reference',async()=>{const tone=a03ContinuousTone(10000),final=concatWav(tone,tone),r=await extendedCompare(tone,final);assert.equal(Object.keys(r).length,6);for(const v of Object.values(r))assert.ok(['PASS','PASS_WITH_WARNING'].includes(v.status),JSON.stringify(v));});
+test('actual comparator rejects a two-second loss from ten-second segment',async()=>{const tone=a03ContinuousTone(10000),short=a03ContinuousTone(8000),r=await extendedCompare(short,concatWav(short,tone));for(const c of [0,1]){assert.equal(r[`before-${c}`].status,'FAIL');assert.ok(r[`before-${c}`].errors.includes('active audio length differs by >5% or 150ms'));assert.equal(r[`joined-${c}`].status,'FAIL');}});
+test('extended length tolerance does not waive independent no-makeup gate',()=>{const tone=a03ContinuousTone(10000),before=bytes(tone),after=Buffer.from(before),final=a03Wav(Buffer.concat([before,Buffer.alloc(220500*4),after]));assert.throws(()=>verifyKnownAcceptedPCM({beforePause:before,afterResume:after,first:tone,final,rate:44100,channels:2}),/A-03:/);});

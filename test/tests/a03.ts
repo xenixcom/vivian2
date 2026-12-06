@@ -102,9 +102,23 @@ export function collectAndroidFrameDiagnostics(before:string,after:string,wav:{p
 }
 // Public, deterministic diagnostic stimuli; not replacements for the private formal fixtures.
 const stimulusRate=44100, stimulusChannels=2;
+// Twenty seconds of nominal recorded audio, with a separate five-second pause.
+export const A03_CONTINUOUS_PLAN=Object.freeze({recordingMs:10_000,pausedMs:5000,playbackMs:32_000,leadMs:1000,frequencyHz:440});
 export function a03Wav(data:Buffer) {
   check(data.length>0&&data.length%4===0,'invalid stimulus PCM');
   const h=Buffer.alloc(44);h.write('RIFF',0);h.writeUInt32LE(data.length+36,4);h.write('WAVEfmt ',8);h.writeUInt32LE(16,16);h.writeUInt16LE(1,20);h.writeUInt16LE(stimulusChannels,22);h.writeUInt32LE(stimulusRate,24);h.writeUInt32LE(stimulusRate*4,28);h.writeUInt16LE(4,32);h.writeUInt16LE(16,34);h.write('data',36);h.writeUInt32LE(data.length,40);return Buffer.concat([h,data]);
+}
+// Fixed source/reference duration, independent of all DUT output and timings.
+export function a03ContinuousTone(durationMs:number) {
+  const frames=stimulusRate*durationMs/1000;
+  check(Number.isSafeInteger(frames)&&frames>0&&frames*4+44<=16_000_000,'invalid continuous stimulus duration');
+  const wave=Buffer.alloc(frames*4),ramp=stimulusRate/50;
+  for(let i=0;i<frames;i++){
+    const gain=Math.min(1,i/ramp,(frames-1-i)/ramp);
+    const v=Math.round(8192*gain*Math.sin(2*Math.PI*A03_CONTINUOUS_PLAN.frequencyHz*i/stimulusRate));
+    wave.writeInt16LE(v,i*4);wave.writeInt16LE(v,i*4+2);
+  }
+  return a03Wav(wave);
 }
 export function a03Stimuli() {
   const tone=(hz:number)=>{
@@ -172,7 +186,7 @@ export function a03AcousticPairs(first:Buffer,final:Buffer) {
 export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer,timedReference?:Buffer,continuous=false) {
   const results:Record<string,unknown>={};
   const original=a03AcousticPairs(first,final);
-  const tone= a03Stimuli().before;
+  const tone=continuous?a03ContinuousTone(A03_CONTINUOUS_PLAN.recordingMs):a03Stimuli().before;
   const pairs=continuous?{
     before:{reference:tone,capture:first},
     after:{reference:tone,capture:original.after.capture},
@@ -216,15 +230,9 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   let diagnosticError:string|undefined;
   if(api.platform==='android'){try{nativeBefore=await nativeLog();}catch(e){diagnosticError=String(e);}}
   if(nativeBefore!==undefined)writeFileSync(`${report}/native-before.log`,nativeBefore);
-  // Diagnostic experiment only: one 12-second continuous 440 Hz tone.
+  // Diagnostic experiment only: continuous tone across both ten-second recording windows.
   // All control timings are predeclared; no adjustment based on recorded output.
-  const wave=Buffer.alloc(stimulusRate*12*4);
-  for(let i=0;i<stimulusRate*12;i++){
-    const gain=Math.min(1,i/(stimulusRate/50),(stimulusRate*12-1-i)/(stimulusRate/50));
-    const v=Math.round(8192*gain*Math.sin(2*Math.PI*440*i/stimulusRate));
-    wave.writeInt16LE(v,i*4);wave.writeInt16LE(v,i*4+2);
-  }
-  const source=a03Wav(wave);
+  const source=a03ContinuousTone(A03_CONTINUOUS_PLAN.playbackMs);
   writeFileSync(`reports/${api.platform}/a03-stimulus-before.wav`,source);
   // Existing archive slot retains the exact single stimulus, including paused interval.
   writeFileSync(`${report}/paused-stimulus.wav`,source);
@@ -243,23 +251,23 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   };
   let start:HostInterval,pause:HostInterval,resume:HostInterval,stop:HostInterval;
   try{
-    await api.sleep(1000);
+    await api.sleep(A03_CONTINUOUS_PLAN.leadMs);
     check(!done,'continuous playback ended before start');
     start=await transition('start');
-    await api.sleep(2000);
+    await api.sleep(A03_CONTINUOUS_PLAN.recordingMs);
     check(!done,'continuous playback ended before pause');
     pause=await transition('pause');
-    await api.sleep(2200);
+    await api.sleep(A03_CONTINUOUS_PLAN.pausedMs);
     check(!done,'continuous playback ended before resume');
     resume=await transition('resume');
-    await api.sleep(2000);
+    await api.sleep(A03_CONTINUOUS_PLAN.recordingMs);
     check(!done,'continuous playback ended before stop');
     stop=await transition('stop');
     await awaitFresh(api,report,baseline,'wav_saved');
     check(!done,'continuous playback ended before stop acknowledgement');
   } finally {await player;}
   if(playError)throw playError;
-  const hostTiming={source:'CONTINUOUS_PLAYBACK_COMMAND_BRACKETS',acceptance:false,stimulusHz:440,stimulusMs:12000,plannedRecordingMs:2000,plannedPausedMs:2200,start:start!,pause:pause!,resume:resume!,stop:stop!,playback};
+  const hostTiming={source:'CONTINUOUS_PLAYBACK_COMMAND_BRACKETS',acceptance:false,stimulusHz:A03_CONTINUOUS_PLAN.frequencyHz,stimulusMs:A03_CONTINUOUS_PLAN.playbackMs,plannedRecordingMs:A03_CONTINUOUS_PLAN.recordingMs,plannedPausedMs:A03_CONTINUOUS_PLAN.pausedMs,start:start!,pause:pause!,resume:resume!,stop:stop!,playback};
   writeFileSync(`${report}/host-timing.json`,JSON.stringify(hostTiming));
   let controlWindow:ReturnType<typeof a03ContinuousWindow>|undefined,windowError:string|undefined;
   try{controlWindow=a03ContinuousWindow(hostTiming);}catch(e){windowError=String(e);}
