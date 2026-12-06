@@ -287,7 +287,7 @@ class AudioCommands(unittest.TestCase):
                 result = agent.archive_a01_evidence(base, {"a01-older"})
             self.assertTrue(result["archive_complete"])
             self.assertEqual(len(result["archive_files"]), 3)
-            self.assertEqual(len(uploads), 6)  # log 1, events 1, WAV 3, manifest 1
+            self.assertEqual(len(uploads), 3 + (len(raw_wav) + agent.EVIDENCE_CHUNK_BYTES - 1) // agent.EVIDENCE_CHUNK_BYTES)
             manifest = json.loads(uploads[-1][1])
             self.assertTrue(uploads[-1][0].endswith("/manifest.json"))
             self.assertTrue(manifest["complete"])
