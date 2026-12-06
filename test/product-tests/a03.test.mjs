@@ -73,3 +73,19 @@ test('existing audio.ts accepts known correct before/after/joined on both channe
 test('existing audio.ts rejects fake paused audio in final output',async()=>{const a=await acoustic(concatWav(stimuli.before,stimuli.paused,stimuli.after));assert.equal(a['joined-0'].status,'FAIL');assert.equal(a['joined-1'].status,'FAIL');});
 test('existing audio.ts rejects fake zero-filled pause between live segments',async()=>{const zero=a03Wav(Buffer.alloc(44100*2*4));const a=await acoustic(concatWav(stimuli.before,zero,stimuli.after));assert.equal(a['joined-0'].status,'FAIL');assert.equal(a['joined-1'].status,'FAIL');});
 test('existing audio.ts rejects wrong resumed content',async()=>{const a=await acoustic(concatWav(stimuli.before,stimuli.paused));assert.equal(a['after-0'].status,'FAIL');assert.equal(a['after-1'].status,'FAIL');});
+
+import {a03HostReference} from '../tests/a03.ts';
+const hostTimeline=()=>({playback:[{label:'before',startMs:0,endMs:2000},{label:'paused',startMs:2200,endMs:4200},{label:'after',startMs:4400,endMs:6400}],pause:{startMs:2100,endMs:2150},resume:{startMs:4250,endMs:4300}});
+const timedRef=(t=hostTimeline())=>a03HostReference(t.playback,t.pause,t.resume);
+test('host reference uses independent command brackets, not DUT samples',()=>{
+ const {reference,model}=timedRef();assert.equal(model.minMs,200);assert.equal(model.maxMs,300);assert.equal(model.estimateMs,250);assert.equal(model.frames,11025);assert.equal(model.acceptance,false);
+ assert.deepEqual(reference,concatWav(stimuli.before,a03Wav(Buffer.alloc(11025*4)),stimuli.after));
+});
+for(const [name,mutate] of [['overlap',t=>t.pause.startMs=1999],['nonfinite',t=>t.resume.endMs=NaN],['wrong label',t=>t.playback[1].label='after'],['reversed interval',t=>t.resume.endMs=4249]])test(`reject invalid host timeline ${name}`,()=>{const t=hostTimeline();mutate(t);assert.throws(()=>timedRef(t),/A-03:/);});
+async function compareTimed(final){const dir=mkdtempSync(join(tmpdir(),'a03-timing-'));try{
+ const reference=timedRef().reference;const result=await a03CompareAudio({audioAnalysisTimeout:60,async limit(timeout,argv){const p=spawnSync(argv[0],argv.slice(1),{cwd:new URL('../',import.meta.url),timeout:timeout*1000});return {code:p.status??1,out:p.stdout??Buffer.alloc(0),err:p.stderr??Buffer.alloc(0)};}},dir,stimuli.before,final,reference);
+ assert.deepEqual(readFileSync(join(dir,'ref-timed.wav')),reference);return result;
+ }finally{rmSync(dir,{recursive:true,force:true});}}
+test('actual comparator distinguishes predeclared control gap from zero-gap reference',async()=>{const a=await compareTimed(timedRef().reference);for(const c of [0,1]){assert.ok(['PASS','PASS_WITH_WARNING'].includes(a[`timed-${c}`].status));assert.equal(a[`joined-${c}`].status,'FAIL');}});
+test('timed comparison still rejects two seconds of fake zero fill',async()=>{const a=await compareTimed(concatWav(stimuli.before,a03Wav(Buffer.alloc((11025+88200)*4)),stimuli.after));for(const c of [0,1])assert.equal(a[`timed-${c}`].status,'FAIL');});
+test('timed comparison still rejects recording the paused stimulus',async()=>{const a=await compareTimed(concatWav(stimuli.before,stimuli.paused,a03Wav(Buffer.alloc(11025*4)),stimuli.after));for(const c of [0,1])assert.equal(a[`timed-${c}`].status,'FAIL');});

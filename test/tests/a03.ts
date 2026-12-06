@@ -117,6 +117,24 @@ export function a03Stimuli() {
   };
   return {before:tone(440),paused:tone(1760),after:tone(880)};
 }
+// Host-clock command brackets, not a measurement of the PCM input boundary.
+// Freeze the reference before reading any DUT WAV. Retain the untimed comparison.
+type HostInterval = {startMs:number;endMs:number};
+type PlaybackInterval = HostInterval & {label:string};
+export function a03HostReference(playback:PlaybackInterval[],pause:HostInterval,resume:HostInterval) {
+  check(playback.length===3&&playback.map(p=>p.label).join(',')==='before,paused,after','invalid playback timeline');
+  const [before,paused,after]=playback;
+  const ordered=[before,pause,paused,resume,after].flatMap(p=>[p?.startMs,p?.endMs]);
+  check(ordered.every((v,i)=>Number.isFinite(v)&&v>=0&&(i===0||v>=ordered[i-1])),'invalid host control ordering');
+  const minMs=pause.startMs-before.endMs+after.startMs-resume.endMs;
+  const maxMs=pause.endMs-before.endMs+after.startMs-resume.startMs;
+  // Midpoint selected deterministically, independent of observed capture.
+  const estimateMs=(minMs+maxMs)/2,frames=Math.round(estimateMs*stimulusRate/1000);
+  const stimuli=a03Stimuli(),a=pcm(stimuli.before,stimulusRate,stimulusChannels),b=pcm(stimuli.after,stimulusRate,stimulusChannels);
+  check(Number.isSafeInteger(frames)&&frames>=0&&a.length+b.length+frames*4+44<=16_000_000,'host reference exceeds archive limit');
+  const reference=a03Wav(Buffer.concat([a,Buffer.alloc(frames*4),b]));
+  return {reference,model:{source:'HOST_COMMAND_BRACKETS',acceptance:false,assumption:'playback command intervals bound control timing, not actual captured PCM',minMs,maxMs,estimateMs,frames,uncertaintyMs:maxMs-minMs}};
+}
 export function a03AcousticPairs(first:Buffer,final:Buffer) {
   const a=pcm(first,stimulusRate,stimulusChannels), b=pcm(final,stimulusRate,stimulusChannels);
   check(b.length>a.length&&b.subarray(0,a.length).equals(a),'acoustic split requires verified PCM prefix');
@@ -124,11 +142,13 @@ export function a03AcousticPairs(first:Buffer,final:Buffer) {
   return {before:{reference:stimuli.before,capture:first},after:{reference:stimuli.after,capture:a03Wav(b.subarray(a.length))},joined:{reference:a03Wav(Buffer.concat([pcm(stimuli.before,stimulusRate,stimulusChannels),pcm(stimuli.after,stimulusRate,stimulusChannels)])),capture:final}};
 }
 // Reuse the specification's audio.ts; do not derive a numerical oracle from the DUT.
-export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer) {
+export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer,timedReference?:Buffer) {
   const results:Record<string,unknown>={};
-  for(const [label,pair] of Object.entries(a03AcousticPairs(first,final))){
-    const ref=`${report}/ref-${label}.wav`, captured=`${report}/segment-${label}.wav`;
-    writeFileSync(ref,pair.reference);writeFileSync(captured,pair.capture);
+  const pairs={...a03AcousticPairs(first,final),...(timedReference?{timed:{reference:timedReference,capture:final}}:{})};
+  for(const [label,pair] of Object.entries(pairs)){
+    const ref=`${report}/ref-${label}.wav`, captured=`${report}/segment-${label==='timed'?'joined':label}.wav`;
+    writeFileSync(ref,pair.reference);
+    if(label!=='timed')writeFileSync(captured,pair.capture);
     for(const channel of [0,1]){
       const name=`${label}-${channel}`;
       const r=await api.limit(api.audioAnalysisTimeout||60,['node','--experimental-strip-types','core/audio.ts','compare',ref,captured,'--channel',String(channel)],true,true);
@@ -176,10 +196,19 @@ export default {id:'A-03',steps:[{order:30,async run(api){
     writeFileSync(`${report}/playback.json`,JSON.stringify(playback));
   };
   await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');await play('before');
-  await api.run('test.pause');await awaitFresh(api,report,baseline,'pause_resolved');
+  const transition=async(action:'pause'|'resume')=>{
+    const startMs=performance.now();await api.run(`test.${action}`);await awaitFresh(api,report,baseline,`${action}_resolved`);
+    return {startMs,endMs:performance.now()};
+  };
+  const pause=await transition('pause');
   const pausedAt=performance.now();await play('paused');await api.sleep(Math.max(0,2000-(performance.now()-pausedAt)));
-  await api.run('test.resume');await awaitFresh(api,report,baseline,'resume_resolved');await play('after');
+  const resume=await transition('resume');await play('after');
   await api.run('audio.stop');await awaitFresh(api,report,baseline,'stop_resolved');await awaitFresh(api,report,baseline,'wav_saved');
+  let timedReference:Buffer|undefined;
+  let hostTiming:Record<string,unknown>={pause,resume,playback,source:'HOST_COMMAND_BRACKETS',acceptance:false};
+  try{const timed=a03HostReference(playback,pause,resume);timedReference=timed.reference;writeFileSync(`${report}/ref-timed.wav`,timedReference);hostTiming={...hostTiming,...timed.model};}
+  catch(e){hostTiming={...hostTiming,error:String(e)};}
+  writeFileSync(`${report}/host-timing.json`,JSON.stringify(hostTiming));
   const first=api.requireOK(await api.read_action('fixture.pauseFirst')).out,second=api.requireOK(await api.read_action('fixture.pauseSecond')).out,final=api.requireOK(await api.read_action('fixture.wav')).out;
   writeFileSync(`${report}/pause-first.wav`,first);writeFileSync(`${report}/pause-second.wav`,second);writeFileSync(`${report}/capture.wav`,final);
   const r=await readEvents(api,report);if(r.failure||r.exitCode)api.fail('A-03: final event read failed');
@@ -187,12 +216,12 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   const result=verifyPauseEvents(fresh,first,second,final);
   let segmentEvidence;
   if(nativeBefore!==undefined){try{const after=await nativeLog();writeFileSync(`${report}/native-after.log`,after);segmentEvidence=collectAndroidFrameDiagnostics(nativeBefore,after,result,fresh.find(e=>e.event==='data')!.value.uri);writeFileSync(`${report}/segment-frames.json`,JSON.stringify(segmentEvidence));}catch(e){diagnosticError=String(e);}}
-  const acoustic=await a03CompareAudio(api,report,first,final);
+  const acoustic=await a03CompareAudio(api,report,first,final,timedReference);
   writeFileSync(`${report}/acoustic.json`,JSON.stringify(acoustic));
   api.log(`[A-03] acoustic development results: ${JSON.stringify(Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])))}\n`);
   // Do not certify all accepted frames or the absence of post-Resume fake fill
   // using only committed-prefix/size evidence. Keep this development gate closed.
-  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
+  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:'INCOMPLETE',checkpointGate:'PASS',missing:['independent_live_accepted_pcm_reference','live_no_makeup_verification'],diagnosticError,acousticStatuses:Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,(v as any).status])),required:['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','playback.json','host-timing.json',...(timedReference?['ref-timed.wav']:[]),'paused-stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json',...(segmentEvidence?['native-before.log','native-after.log','segment-frames.json']:[])],result,segmentEvidence}));
   api.log(`[A-03] checkpoint gate verified: ${JSON.stringify(result)}\n`);
   return {deferredFailure:'A-03: checkpoint gate passed; independent live continuity/no-makeup evidence pending (DUT diagnostics are not acceptance)'};
 }}]} satisfies TestCase;
