@@ -44,7 +44,7 @@ iOS optional native diagnostic unavailable 不等於 A-01 失敗，也不等於�
 
 ## 正式依賴與歷史資料
 
-core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 experimental，linux-live-audio-identity.mjs 與 linux-owner-record.mjs 是正式 Session 相依，不可任意刪除；linux-owner-emulator-test.mjs 亦供 retained-session regression 驗證。S3/S5 啟動與路由實驗已從正式 Core 移除；歷史實驗保留於既有 Git 版本，不是現行流程的必要條件。其他 fixture 依實際依賴清查。上游手冊與現行指南分開維護。
+core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 experimental，linux-live-audio-identity.mjs 與 linux-owner-record.mjs 是正式 Session 相依，不可任意刪除；linux-owner-emulator-test.mjs 亦供 retained-session regression 驗證。S3/S5 啟動與路由實驗已從正式 Core 移除；linux-owner-emulator-test.mjs 只保留實際使用的跨程序 verify 模式，舊 deploy/record 實驗及其專用程式保留於既有 Git 版本。產品案例 NOT_TESTED 不視為 PASS_WITH_WARNING；前置環境診斷缺項獨立記錄。Self-Test 的必要及可選覆蓋規則不變。上游手冊與現行指南分開維護。
 
 ## Workflow 索引
 

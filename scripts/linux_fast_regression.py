@@ -17,8 +17,7 @@ REGISTRY = ROOT / "test/.minitools-devices.json"
 APK = ROOT / "android/app/build/outputs/apk/debug/app-debug.apk"
 EVIDENCE = Path(os.environ["RUNNER_TEMP"]) / "l06c-evidence"
 ENV = {k: v for k, v in os.environ.items() if k not in
-       ("PULSE_SERVER", "QEMU_PA_SERVER", "VIVIAN_BUILD_REUSE", "VIVIAN_EXPERIMENT_PA_ROUTES",
-        "VIVIAN_EXPERIMENT_ECHO_BOOT", "VIVIAN_EXPERIMENT_NO_WINDOW", "VIVIAN_EXPERIMENT_AUTO_GPU")}
+       ("PULSE_SERVER", "QEMU_PA_SERVER", "VIVIAN_BUILD_REUSE")}
 def require(ok, label):
     if not ok:
         raise RuntimeError(label)

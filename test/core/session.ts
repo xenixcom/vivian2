@@ -18,6 +18,7 @@ export let platform = 'both';
 let options:Options;
 let sessionPrepared=false;
 let testsStarted=false;
+let caseNotTested=false;
 export function markTestsStarted(){testsStarted=true;}
 export function configure(o:Options){options=o;platform=o.platform;ctx.platform=platform;ctx.AVD=o.avd;}
 const signalCode = (signal: NodeJS.Signals | null) => signal ? 128 + (constants.signals[signal] || 0) : 1;
@@ -29,7 +30,13 @@ let install_pid: ChildProcess | undefined;
 let emulator_pid: ChildProcess | undefined;
 let logFd: number | undefined;
 export const log = (s: string | Buffer) => logFd === undefined ? process.stdout.write(s) : fs.writeSync(logFd, s);
-export const say = (s: string) => { if(/^\[(?:PASS\+WARNING|NOT_TESTED)\]/.test(s))testWarning=true;log(s + '\n'); if (logFd !== undefined) process.stdout.write(s + '\n'); };
+export const say = (s: string) => {
+  if(s.startsWith('[NOT_TESTED]') && process.env.VIVIAN_TEST_TARGET==='1'){
+    if(testsStarted)caseNotTested=true;
+    else s=s.replace('[NOT_TESTED]','[DIAGNOSTIC] NOT_TESTED:');
+  }else if(/^\[(?:PASS\+WARNING|NOT_TESTED)\]/.test(s))testWarning=true;
+  log(s + '\n'); if (logFd !== undefined) process.stdout.write(s + '\n');
+};
 export const pass = (s: string) => say(`[PASS] ${s}`);
 export const fail = (s: string): never => { say(`[FAIL] ${s}`); throw new Exit(1); };
 export function checkSignal() { if (interrupted && !cleaning) throw new Exit(interrupted); }
@@ -108,10 +115,11 @@ async function pulseRun(argv:string[]){
 const readLinuxRoutes=async()=>[await pulseRun(['pactl','get-default-source']),await pulseRun(['pactl','get-default-sink'])];
 let testWarning=false;
 export function warn(s:string){testWarning=true;say(`[PASS+WARNING] ${s}`);}
-export function notTested(s:string){testWarning=true;say(`[NOT_TESTED] ${s}`);}
+export function notTested(s:string){say(`[NOT_TESTED] ${s}`);}
 export async function cleanup(status: number) {
   cleaning=true;install_pid?.kill();
-  const testStatus=!testsStarted?'NOT_TESTED':status?'FAIL':testWarning?'PASS_WITH_WARNING':'PASS';
+  const testStatus=!testsStarted?'NOT_TESTED':status?'FAIL':caseNotTested?'NOT_TESTED':testWarning?'PASS_WITH_WARNING':'PASS';
+  if(testsStarted&&caseNotTested&&!status)status=1;
   say(`[TEST_RESULT] platform=${platform} status=${testStatus} exitCode=${status}`);
   let cleanupFailed=false;
   const cleanupError=(message:string)=>{cleanupFailed=true;say(`[FAIL] Cleanup: ${message}`);};
@@ -163,7 +171,7 @@ export async function cleanup(status: number) {
   }
   if(cleanupFailed&&!status)status=1;
   if(interrupted)status=interrupted;
-  const sessionStatus=status?'FAIL':testStatus;
+  const sessionStatus=cleanupFailed||interrupted?'FAIL':testStatus==='NOT_TESTED'&&testsStarted?'NOT_TESTED':status?'FAIL':testStatus;
   say(`[CLEANUP] platform=${platform} status=${cleanupFailed?'FAIL':'PASS'}`);
   say(`[SESSION_RESULT] platform=${platform} status=${sessionStatus} exitCode=${status}`);
   return status;
