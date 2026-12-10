@@ -84,8 +84,15 @@ jobs:
       - name: Execute A-03 on iOS
         id: a03
         run: |
+          python3 - "$GITHUB_WORKSPACE/scripts/ios_stop_evidence_xcrun.py" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("test/test.config.local.json")
+          config = json.loads(p.read_text())
+          config["tools"] = {"xcrun": sys.argv[1]}
+          p.write_text(json.dumps(config))
+          PY
           set +e
-          ./run test ios --test A-03 > "$RUNNER_TEMP/ios-a03-cli.log" 2>&1
+          VIVIAN_IOS_A03_PCM_DIAGNOSTIC=1 VIVIAN_IOS_STOP_EVIDENCE="$RUNNER_TEMP/ios-a03-pcm.jsonl" ./run test ios --test A-03 > "$RUNNER_TEMP/ios-a03-cli.log" 2>&1
           rc=$?
           set -e
           echo "A03_CLI_EXIT=$rc" >> "$GITHUB_ENV"
@@ -117,6 +124,10 @@ jobs:
           reports = list(root.glob("a03-*"))
           if not reports:
               (root / "a03-precase").mkdir()
+          diagnostic = Path(os.environ["RUNNER_TEMP"]) / "ios-a03-pcm.jsonl"
+          if diagnostic.is_file() and diagnostic.stat().st_size <= 8192:
+              with (root / "run.log").open("ab") as stream:
+                  stream.write(b"\n[IOS_A03_PCM_DIAGNOSTIC]\n" + diagnostic.read_bytes())
           r = agent.archive_a01_evidence(root, set(), case_id="A-03")
           agent.verify_archive_readback(r)
           lines = (root / "run.log").read_text(encoding="utf8").splitlines()
