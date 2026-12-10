@@ -113,8 +113,11 @@ async function worker(kind,fastArg){
   let prepared=false,status=0,message='',phase='prepare',failedPhase='',failureLog='';
   assert(s.openSession());
   try{
-    await s.prepareSession();prepared=true;s.markTestsStarted();
-    phase='playback';await s.run('audio.play');
+    await s.prepareSession();prepared=true;
+    if(kind!=='fast-reuse-clear'){
+      s.markTestsStarted();
+      phase='playback';await s.run('audio.play');
+    }
     if(kind==='signal'){phase='signal';s.onSignal(130);s.checkSignal();}
     phase='post-playback';
     if(kind==='server-replaced'||kind==='resource-replaced'){
@@ -181,6 +184,7 @@ async function scenario(name){
       assert.equal(read().live,true);assert.equal(writes(trace()).length,0);assert.equal(shutdowns(trace()).length,0);assert.equal(registry().length,0);
     }else if(name==='fast-reuse-clear'||name==='stale-boot'){
       assert.equal(first.prepared,true);assert.equal(first.status,0);assert.match(first.log,/\[FAST\] retained/);
+      if(name==='fast-reuse-clear')assert.match(first.log,/\[TEST_RESULT\] platform=android status=NOT_TESTED exitCode=0/);
       const before=read(),saved=registry();assert.equal(saved.length,1);assert(saved[0].linux);assert.equal(before.live,true);controlsRestored(before);
       const n=trace().length;
       if(name==='stale-boot'){before.boot=differentBoot;save(before);}

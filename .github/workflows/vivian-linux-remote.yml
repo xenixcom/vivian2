@@ -149,7 +149,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
           VIVIAN_REMOTE_LINUX: '1'
-          VIVIAN_REMOTE_BOOTSTRAP_CASE: A-02
           VIVIAN_EVIDENCE_MAX_FILE_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_FILE_BYTES || '64000000' }}
           VIVIAN_EVIDENCE_MAX_TOTAL_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_TOTAL_BYTES || '128000000' }}
         run: python3 scripts/android_remote_session.py

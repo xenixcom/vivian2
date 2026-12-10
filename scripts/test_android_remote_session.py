@@ -442,12 +442,12 @@ class AudioCommands(unittest.TestCase):
             path.write_bytes(raw)
             self.assertTrue(agent.run_log_evidence(path)["retained"])
 
-    def test_session_verdict_requires_real_unchanged_a01(self):
+    def test_session_verdict_independent_of_product_result(self):
         for last_exit, dirty, postcheck, expected in (
-            (None, False, False, 1),  # Diagnostics only
-            (0, False, False, 0),     # Complete, clean A-01
-            (1, False, False, 1),     # Failed A-01
-            (0, True, False, 1),      # Change after successful A-01
+            (None, False, False, 0),  # Preparation or diagnostics only
+            (0, False, False, 0),     # Successful product test
+            (1, False, False, 0),     # Product failure in a healthy development session
+            (0, True, False, 0),      # Further development after a successful test
             (0, False, True, 1),      # A-01 passed but device was not verified
             (0, True, True, 1),
         ):

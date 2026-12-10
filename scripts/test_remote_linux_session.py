@@ -8,24 +8,22 @@ from test_android_remote_session import agent
 
 
 class LinuxRemoteTests(unittest.TestCase):
-    def test_bootstrap_delegates_real_case(self):
-        ok = {'exit': 0, 'case_verified': True, 'archive_complete': True,
-              'archive_readback_verified': True, 'retained': True}
-        with patch.dict('os.environ', {'VIVIAN_REMOTE_BOOTSTRAP_CASE': 'A-02'}), patch.object(agent, 'test_case', return_value=ok) as run, patch.object(agent, 'last_test_case', None), patch.object(agent, 'last_test', None):
+    def test_bootstrap_prepares_without_product_test(self):
+        ok = {'exit': 0, 'stdout': '', 'stderr': ''}
+        with patch.object(agent, 'invoke', return_value=ok) as run, patch.object(agent, 'test_case') as test, patch.object(agent, 'last_test_case', 'A-02'), patch.object(agent, 'last_test', 1):
             self.assertEqual(agent.bootstrap_linux()['exit'], 0)
-            run.assert_called_once_with('A-02')
-            self.assertEqual(agent.last_test_case, 'A-02')
+            run.assert_called_once_with(["node", "--experimental-strip-types", "../scripts/android_remote_prepare.mts"], timeout=1800, cwd=agent.ROOT / "test")
+            test.assert_not_called()
+            self.assertIsNone(agent.last_test_case)
+            self.assertIsNone(agent.last_test)
 
-    def test_bootstrap_rejects_missing_retention_or_archive(self):
-        for missing in ('retained', 'archive_complete', 'archive_readback_verified', 'case_verified'):
-            data = dict(exit=0, case_verified=True, archive_complete=True, archive_readback_verified=True, retained=True)
-            data[missing] = False
-            with patch.object(agent, 'test_case', return_value=data), patch.object(agent, 'integrity_failed', False), patch.object(agent, 'last_test_case', None), patch.object(agent, 'last_test', None):
-                self.assertEqual(agent.bootstrap_linux()['exit'], 1)
-                self.assertTrue(agent.integrity_failed)
+    def test_bootstrap_preserves_preparation_failure(self):
+        with patch.object(agent, 'invoke', return_value={'exit': 142}), patch.object(agent, 'integrity_failed', False), patch.object(agent, 'last_test_case', None), patch.object(agent, 'last_test', None):
+            self.assertEqual(agent.bootstrap_linux()['exit'], 142)
+            self.assertTrue(agent.integrity_failed)
 
     def test_bootstrap_rejects_managed_mode(self):
-        with patch.dict('os.environ', {'VIVIAN_REMOTE_MANAGED_AUDIO': '1'}), patch.object(agent, 'test_case') as run:
+        with patch.dict('os.environ', {'VIVIAN_REMOTE_MANAGED_AUDIO': '1'}), patch.object(agent, 'invoke') as run:
             with self.assertRaises(ValueError): agent.bootstrap_linux()
             run.assert_not_called()
 

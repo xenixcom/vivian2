@@ -1,4 +1,4 @@
-// Vivian remote-session adapter. Uses MiniTools preparation and ownership unchanged.
+// Vivian remote-session adapter. Uses MiniTools preparation and verified ownership.
 // No test case is executed; cleanup retains the owned emulator and restores host audio.
 process.env.VIVIAN_TEST_TARGET = '1';
 const { loadConfig } = await import('../test/core/config.ts');

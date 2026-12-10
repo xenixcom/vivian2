@@ -16,6 +16,7 @@ import { createLinuxAudioResources } from './linux-audio-resources.mjs';
 export type Options = {platform:string;fast:boolean;verbose:boolean;avd:string;ios:string;gradle:string;androidVolume:number};
 export let platform = 'both';
 let options:Options;
+let sessionPrepared=false;
 let testsStarted=false;
 export function markTestsStarted(){testsStarted=true;}
 export function configure(o:Options){options=o;platform=o.platform;ctx.platform=platform;ctx.AVD=o.avd;}
@@ -111,7 +112,7 @@ export function warn(s:string){testWarning=true;say(`[PASS+WARNING] ${s}`);}
 export function notTested(s:string){testWarning=true;say(`[NOT_TESTED] ${s}`);}
 export async function cleanup(status: number) {
   cleaning=true;install_pid?.kill();
-  const testStatus=status?'FAIL':!testsStarted?'NOT_TESTED':testWarning?'PASS_WITH_WARNING':'PASS';
+  const testStatus=!testsStarted?'NOT_TESTED':status?'FAIL':testWarning?'PASS_WITH_WARNING':'PASS';
   say(`[TEST_RESULT] platform=${platform} status=${testStatus} exitCode=${status}`);
   let cleanupFailed=false;
   const cleanupError=(message:string)=>{cleanupFailed=true;say(`[FAIL] Cleanup: ${message}`);};
@@ -127,7 +128,7 @@ export async function cleanup(status: number) {
       }catch{retain=false;}
     }
     if(retain&&linuxServer){
-      if(!testsStarted||!ownerRecord?.linux)retain=false;
+      if(!sessionPrepared||!ownerRecord?.linux)retain=false;
       else try{await confirmLinuxServer();await linuxAudio?.restore();await linuxResources?.retain();assert.deepEqual(await currentOwner(ownerRecord),ownerRecord,'Linux owner no longer verified');linuxRetained=true;}catch(e){retain=false;cleanupError(String(e));}
     }
     if(retain){say(`[FAST] retained ${platform} ${ctx.id}`);}
@@ -362,6 +363,7 @@ export async function prepareSession(){
   pass(process.env.VIVIAN_TEST_TARGET === '1' ? 'Vivian test build installed' : 'Standalone native test App installed');
   if(platform==='android')await standardizeAndroidVolume();
   await audioDiagnostics();
+  sessionPrepared=true;
 }
 
 // Persistent ownership is repo-scoped and validated against the current boot instance.

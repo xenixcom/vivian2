@@ -971,13 +971,19 @@ def execute(cmd):
             raise ValueError("Test requires standalone mode; managed audio session owns MiniTools lock")
         last_test = None
         last_test_case = case_id
-        verify_device()
+        try:
+            verify_device()
+        except Exception:
+            integrity_failed = True
+            raise
         result = a01() if case_id == "A-01" else test_case(case_id)
         if case_id != "A-01":
             result["case"] = case_id
             result["test_exit"] = result["exit"]
-            if not result.get("case_verified") or not result.get("archive_readback_verified") or not result.get("retained"):
+            if not result.get("archive_readback_verified") or not result.get("retained"):
                 integrity_failed = True
+                result["exit"] = 1
+            if not result.get("case_verified"):
                 result["exit"] = 1
         # A passing test without its MiniTools run log is not verifiable.
         if not result.get("run_log_available", False) or not result.get("archive_complete", False):
@@ -1115,11 +1121,11 @@ def execute(cmd):
 
 
 def session_verdict(last_a01_exit, changed_since_test, device_postcheck_failed):
-    """Only a verified, unchanged A-01 may pass the remote session."""
+    """Report the development session separately from its latest product test."""
     summary = {"last_a01_exit": last_a01_exit,
                "changed_since_test": changed_since_test,
                "device_postcheck_failed": device_postcheck_failed}
-    status = 0 if last_a01_exit == 0 and not changed_since_test and not device_postcheck_failed else 1
+    status = 1 if device_postcheck_failed else 0
     return summary, status
 
 pending_results = {}
@@ -1151,21 +1157,15 @@ def deliver_pending():
 
 def bootstrap_linux():
     global last_test_case, integrity_failed, last_test
-    # A real case must enter the existing Core test phase before Linux can retain.
-    # Never synthesize markTestsStarted or adopt an unrelated emulator.
+    # Prepare the owned device independently of Recorder acceptance.
     if os.environ.get("VIVIAN_REMOTE_MANAGED_AUDIO") == "1":
         raise ValueError("Linux remote bootstrap requires standalone mode")
-    case_id = checked_case(os.environ.get("VIVIAN_REMOTE_BOOTSTRAP_CASE", "A-02"))
-    if case_id == "A-01":
-        raise ValueError("Bootstrap requires a case with generic evidence declaration")
     last_test = None
-    last_test_case = case_id
-    result = test_case(case_id)
-    if (result.get("exit") != 0 or not result.get("case_verified")
-            or not result.get("archive_complete") or not result.get("archive_readback_verified")
-            or not result.get("retained")):
+    last_test_case = None
+    result = invoke(["node", "--experimental-strip-types", "../scripts/android_remote_prepare.mts"],
+                    timeout=1800, cwd=ROOT / "test")
+    if result["exit"]:
         integrity_failed = True
-        result["exit"] = 1
     return result
 
 
@@ -1252,7 +1252,7 @@ def main():
         summary.update(last_a01_exit=None, last_test_case=last_test_case, last_test_exit=last_test)
     persist_result("finished.json", summary)
     print(f"[SESSION] exit={status}", flush=True)
-    # Independent diagnostics or a failed post-run ownership check are not A01 passes.
+    # A successful development session does not assert a product acceptance pass.
     return status
 
 

@@ -88,6 +88,7 @@ class RemoteCaseTests(unittest.TestCase):
         self.assertTrue(result['archive_complete'])
         self.assertTrue(result['archive_readback_verified'])
         self.assertEqual(result['declared_status'], 'FAIL')
+        self.assertFalse(agent.integrity_failed)
 
     def test_incomplete_case_evidence_preserved(self):
         result = self.execute_case('A-03', status='INCOMPLETE', child_exit=1,
