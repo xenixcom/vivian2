@@ -1,5 +1,7 @@
 # MiniTools 維護與交接
 
+> 本文件保留原 MiniTools 的歷史說明；Vivian 移植版現行入口、平台、驗證及維護方式見 [Vivian Toolchain](VIVIAN-TOOLCHAIN.md)。歷史驗收紀錄不代表本次收尾版本已通過。
+
 ## 初始交付與驗收基準
 
 Git Repository：`https://github.com/xenixcom/minitools.git`；主分支 `main`，初始 Tag `v1.7.0`。本版本由已在 macOS 驗收的 1.7.0 候選版封版，正式化變更限於產品名稱、版本、依賴鎖檔、文件及 Git 管理；不調整核心測試標準。真實客戶案例尚未提供，因此不宣稱已驗證客戶產品。

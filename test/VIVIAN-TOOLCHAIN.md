@@ -4,7 +4,7 @@
 
 ## 操作入口
 
-從專案根目錄執行，先安裝 test 依賴；產品 A-01 另需根目錄產品依賴、SDK、Gradle 或 Xcode。以下指令需在已準備且專供測試的環境執行。配置 fast=false 才是非保留模式，省略 --fast 不會覆寫已存在的 fast=true。
+從專案根目錄執行，先安裝 test 依賴；產品案例另需根目錄產品依賴、SDK、Gradle 或 Xcode。以下指令需在已準備且專供測試的環境執行。配置 fast=false 才是非保留模式，省略 --fast 不會覆寫已存在的 fast=true。
 
 ```sh
 npm ci --prefix test
@@ -40,13 +40,15 @@ macOS 的 iOS 驗證改為明確指定 ios；兩平台必須依序執行。獨�
 
 使用 test/run.ts devices 觀察設備及所有權；devices clear <name-or-ID> 或 devices clear all 只清理工具能驗證所有權的設備。名稱不唯一時使用 ID。未驗證的裝置不接管、不強制終止。Linux fast 保留需驗證 boot、server、resource identity；下次仍須 build/install。Linux nonfast 異常退出可能留下未具備完整 retained metadata 的設備，後續不能保證自動接管或回復；先停止新測試，檢查裝置、registry 與音訊資源，由操作者確認確屬自己的殘留資源再依原生工具正常處理。不刪鎖檔、不偽造 owner、不任意清除其他裝置或 PulseAudio 資源。未確認 cleanup/restore 不得視為成功。nonfast 當前程序自有裝置的原有清理契約不變。
 
-iOS optional native diagnostic unavailable 不等於 A-01 失敗，也不等於已取證。Android am start 回傳 timeout、PID verified、App ready 為不同觀察，仍以原 A-01 gate 判定。
+iOS optional native diagnostic unavailable 不等於產品案例失敗，也不等於已取證。Android am start 回傳 timeout、PID verified、App ready 為不同觀察；依所選案例的實際證據判定。
 
 ## 正式依賴與歷史資料
 
 core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 experimental，linux-live-audio-identity.mjs 與 linux-owner-record.mjs 是正式 Session 相依，不可任意刪除；linux-owner-emulator-test.mjs 亦供 retained-session regression 驗證。S3/S5 啟動與路由實驗已從正式 Core 移除；linux-owner-emulator-test.mjs 只保留實際使用的跨程序 verify 模式，舊 deploy/record 實驗及其專用程式保留於既有 Git 版本。產品案例 NOT_TESTED 不視為 PASS_WITH_WARNING；前置環境診斷缺項獨立記錄。Self-Test 的必要及可選覆蓋規則不變。上游手冊與現行指南分開維護。
 
 ## Workflow 索引
+
+日常 Remote Agent 啟動不再先跑產品案例；準備完成後可依現有 Mailbox 命令執行 build、reinstall、test、shutdown。Session 及個別案例結果分開記錄。
 
 現行開發分支三個手動入口共用單一 concurrency group，普通提交不啟動 Runner。選擇一個平台及工作模式。
 
@@ -58,6 +60,6 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 
 產品驗收使用 product 模式與既有案例 ID，固定 checkout SHA、非 fast、原始案例判定、私有證據與 cleanup；不需要建立專用分支或 Workflow。尚未實作的案例不會被當作成功。Self-Test 與 retained 回歸分開選擇。既有 A-01 專用診斷及封存歷史仍可查閱，並非每個產品案例的必要前置。手動入口需完成 GitHub 預設分支註冊後才能選擇實際開發分支；本候選尚未完成註冊與動態驗證。
 
-## 封版前驗證
+## 驗證與交付
 
-固定候選版本，單一平台依序 Linux Android、macOS iOS、macOS Android。每平台先完整獨立 Self-Test，再原有 A-01；Linux 另需兩次獨立 fast session 及實際 identity/build/install/cleanup。最後由 Apple Silicon Mac 本機驗收。歷史 PASS 不可跨 commit 合併為同候選驗收。未完成必要驗證須標為 NOT_TESTED 或 BLOCKED；產品 Recorder V1.5 62 項驗收另立基準。此指南沒有聲稱任何真實平台的新測試已執行。
+日常開發、工具鏈驗證、Recorder 正式驗收各自執行，不強制固定次序或無關案例。需要驗證工具鏈變更時，先選擇受影響的離線檢查，按需要執行獨立 Self-Test 或 retained regression；正式產品驗收使用原 62 項矩陣中已實作的案例。固定候選 SHA 並保存實際證據，未完成的案例維持 NOT_TESTED。歷史 PASS 不可跨 commit 合併為同候選驗收。Apple Silicon Mac 本機仍待實測。本收尾版本尚未完成離線與動態回歸。

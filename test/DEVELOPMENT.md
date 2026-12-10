@@ -1,5 +1,7 @@
 # MiniTools 開發指南
 
+> 本文件保留原 MiniTools 的歷史說明；Vivian 移植版現行入口、平台、驗證及維護方式見 [Vivian Toolchain](VIVIAN-TOOLCHAIN.md)。歷史驗收紀錄不代表本次收尾版本已通過。
+
 ## 基準與環境
 
 正式初始版本為 v1.7.0，Git 主分支為 `main`，使用 TypeScript（原生型別移除），不將核心轉換成 MJS。既有 `.mjs` 自身驗證替身是測試輔助程式。完整環境需求見 [README](README.md)。

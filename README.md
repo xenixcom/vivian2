@@ -4,7 +4,7 @@ Vivian App 專用 Android／iOS Capacitor Local Plugin。產品契約與驗收�
 
 ## 安裝與建置
 
-需 macOS、Node.js、Xcode、Android SDK 與 Java。最低支援 Android API 24、iOS 15。
+Android 可在 Linux 或 macOS 建置，iOS 需 macOS 與 Xcode。依目標安裝 Node.js、Android SDK 與 Java。最低支援 Android API 24、iOS 15。
 
 ```sh
 npm ci
@@ -61,6 +61,8 @@ Recorder 在私有 Cache 的 `recorder/` 建立暫存 WAV。正常或可封檔�
 
 ## 檢查與驗收
 
+日常開發使用一般 App 建置或 Remote Development；需要測試時選擇案例與平台，可使用 fast 保留模擬器。正式驗收採固定 SHA、非 fast、完整案例證據及正常清理。工具鏈 Self-Test 獨立於 Recorder 產品驗收，不是每次開發的必要前置。
+
 私人專案知識倉庫保存的 V1.5 驗收包包含矩陣、固定 WAV、產生器與 SHA-256。逐項驗收須依規格保留裝置／OS、命令、結果、事件與音訊等證據；沒有證據的項目保持 `NOT_TESTED`。真實系統音訊中斷須有獨立系統證據，不能以模擬命令成功代替。
 
 Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Command Matrix 與 Linux Android Session 擴充；這不是正式的 MiniTools v1.8 發行版。現行操作及驗證指南見 [Vivian Toolchain](test/VIVIAN-TOOLCHAIN.md)，原始框架說明見 [test/README.md](test/README.md)。
@@ -78,7 +80,7 @@ Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Comma
 
 只有 `vite build --mode test` 注入 `test/app/entry.ts`；正常及 debug 建置不注入測試入口。切回正常版時須重新建置並同步 Capacitor Web Assets，不可直接發行上一輪測試版的 Native Build。MiniTools Core 只在 Host 端執行，不打包進 WebView。
 
-Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 非 fast 測試初始化會清除 Vivian App 資料；fast 模式保留產品資料，只重置測試介面的暫存證據。A-01 已有 Android 與 iOS 模擬器驗證紀錄；目前 Linux Android `--fast` 已有兩次獨立 CLI Session 的成功實驗，音訊判定為 PASS_WITH_WARNING。各環境及版本仍須獨立驗證，不能視為全部 62 項驗收通過。
+Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 非 fast 測試初始化會清除 Vivian App 資料；fast 模式保留產品資料，只重置測試介面的暫存證據。目前已實作 A-01、A-02、A-03 三個案例。歷史 A-01、Linux Android A-02/A-03 與 iOS A-03 的驗證結果僅適用於當時版本；收尾後的新版本尚未回歸，不能視為全部 62 項驗收通過。
 
 ### Apple Silicon Mac 本機開發與測試
 
@@ -130,7 +132,7 @@ node test/run.ts self test env ios
 ```sh
 ./run test --test A-01
 ./run test android --fast --test A-01
-./run test android --fast --test A-01
+./run test android --fast --test A-03
 node test/run.ts devices
 node test/run.ts devices clear all
 ./run test ios --test A-01
@@ -138,7 +140,7 @@ node test/run.ts devices clear all
 
 `--fast` 保留已驗證所有權的模擬器，下次仍執行 Build、Install 與測試。Mac 本機建議單平台使用 `--fast`，切換平台前先清理；兩平台依序測試時使用 `./run test both --test A-01` 且配置 `fast: false`，避免兩台保留裝置同時運行。正常測試不指定 `--fast` 時仍依配置的 fast 值決定是否保留。
 
-報告保留於 `test/reports/android/` 或 `test/reports/ios/`，每次 A-01 建立獨立 a01-* 目錄；run.log 會由下一次同平台測試覆寫，需保留時先複製。正常 App 執行使用 `./run android` 或 `./run ios`，不注入測試入口。
+報告保留於 `test/reports/android/` 或 `test/reports/ios/`，目前 A-01、A-02、A-03 各自建立獨立案例證據目錄；run.log 會由下一次同平台測試覆寫，需保留時先複製。正常 App 執行使用 `./run android` 或 `./run ios`，不注入測試入口。
 
 本機 M1 環境尚需實際驗證；上述是共用工具鏈的使用方式，不宣稱已在使用者 Mac 上完成測試。
 

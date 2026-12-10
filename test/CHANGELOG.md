@@ -1,5 +1,7 @@
 # Changelog
 
+> 本文件保留原 MiniTools 的歷史說明；Vivian 移植版現行入口、平台、驗證及維護方式見 [Vivian Toolchain](VIVIAN-TOOLCHAIN.md)。歷史驗收紀錄不代表本次收尾版本已通過。
+
 ## v1.7.2（候選，待整合驗證）
 
 - Android Power readback 同時驗證目標 `mWakefulness` 與 `mWakefulnessChanging=false`；保留既有輪詢設定，新增狀態轉換回歸測試。
