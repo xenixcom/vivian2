@@ -48,19 +48,15 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 
 ## Workflow 索引
 
-本開發分支目前保留 7 個 workflow。離線回歸及 Android 遠端開發已合併成各一個手動入口；每次只選一種 host/suite，普通提交不觸發這兩類工作。
+現行開發分支三個手動入口共用單一 concurrency group，普通提交不啟動 Runner。選擇一個平台及工作模式。
 
 | Workflow（.github/workflows/） | 用途 |
 |---|---|
 | vivian-offline.yml | Linux 離線回歸、macOS Core 或 macOS 環境檢查 |
 | vivian-android-remote.yml | Linux / macOS Android 遠端開發（managed_audio 僅 macOS） |
-| vivian-linux-fast-regression.yml | Linux Self-Test / fast CLI 回歸 |
-| vivian-android-a01-once.yml | macOS Android Self-Test / A-01 |
-| vivian-ios-a01-recheck.yml | macOS iOS Self-Test / A-01 |
-| vivian-ios-a01.yml | 舊雙平台 A-01 入口，待整合 |
-| vivian-recorder-a02-linux.yml | Linux A-02 驗收入口，待整合 |
+| vivian-validation.yml | Linux Android、macOS Android、macOS iOS 正式產品案例或獨立 Self-Test；Linux retained 模式為既有兩次 fast CLI 回歸 |
 
-手動入口需在 GitHub Actions 完成預設分支註冊後選擇實際開發分支。此候選尚未完成註冊及執行驗證。正式驗收入口仍按現有觸發條件運作，尚待整合。
+產品驗收使用 product 模式與既有案例 ID，固定 checkout SHA、非 fast、原始案例判定、私有證據與 cleanup；不需要建立專用分支或 Workflow。尚未實作的案例不會被當作成功。Self-Test 與 retained 回歸分開選擇。既有 A-01 專用診斷及封存歷史仍可查閱，並非每個產品案例的必要前置。手動入口需完成 GitHub 預設分支註冊後才能選擇實際開發分支；本候選尚未完成註冊與動態驗證。
 
 ## 封版前驗證
 

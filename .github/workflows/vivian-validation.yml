@@ -1,0 +1,554 @@
+name: Vivian Validation
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Select one host and target
+        required: true
+        type: choice
+        default: linux-android
+        options:
+          - linux-android
+          - macos-android
+          - macos-ios
+      mode:
+        description: Product case, independent Self-Test, or Linux retained-session regression
+        required: true
+        type: choice
+        default: product
+        options:
+          - product
+          - selftest
+          - retained
+      case:
+        description: Implemented product case ID (product mode only)
+        required: true
+        type: string
+        default: A-01
+permissions:
+  contents: read
+concurrency:
+  group: vivian-development
+  cancel-in-progress: false
+jobs:
+  linux-android:
+    if: ${{ github.event.repository.private == false && inputs.platform == 'linux-android' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Verify private evidence destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public source policy
+        run: python3 scripts/public_guard.py
+      - name: Verify checkout identity
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies and SDK
+        run: |
+          set -euo pipefail
+          sdk=""
+          manager=""
+          for candidate in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" /usr/local/lib/android/sdk /opt/android-sdk; do
+            [ -n "$candidate" ] && [ -d "$candidate" ] || continue
+            for bin in "$candidate/cmdline-tools/latest/bin/sdkmanager" "$candidate"/cmdline-tools/*/bin/sdkmanager "$candidate/tools/bin/sdkmanager"; do
+              if [ -x "$bin" ]; then sdk="$candidate"; manager="$bin"; break 2; fi
+            done
+          done
+          if [ -z "$manager" ]; then
+            echo "::error::Android SDK command-line tools not found in known SDK locations"
+            exit 127
+          fi
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          export PATH="$(dirname "$manager"):$sdk/platform-tools:$sdk/emulator:$PATH"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$(dirname "$manager")" "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
+          echo "SDK_ROOT=$sdk SDKMANAGER=$manager"
+          "$manager" --version
+          "$manager" --sdk_root="$sdk" --install "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-33;google_apis;x86_64"
+          test -x "$sdk/platform-tools/adb"
+          test -x "$sdk/emulator/emulator"
+          test -f "$sdk/platforms/android-36/android.jar"
+          test -x "$sdk/build-tools/36.0.0/aapt2"
+          test -x "$(dirname "$manager")/avdmanager"
+          test -r "$sdk/system-images/android-33/google_apis/x86_64/system.img"
+          test -c /dev/kvm
+          sudo chmod 660 /dev/kvm
+          sudo chown root:$(id -gn) /dev/kvm
+          "$sdk/emulator/emulator" -accel-check
+          export ANDROID_USER_HOME="$RUNNER_TEMP/vivian-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --name Vivian_API33 --path "$ANDROID_AVD_HOME/Vivian_API33.avd" --package "system-images;android-33;google_apis;x86_64" --device pixel_6
+          test -f "$ANDROID_AVD_HOME/Vivian_API33.avd/config.ini"
+          test -f "$ANDROID_AVD_HOME/Vivian_API33.ini"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path(os.environ['ANDROID_AVD_HOME'])/'Vivian_API33.avd/config.ini'
+          overrides={'hw.lcd.width':'480','hw.lcd.height':'800','hw.lcd.density':'160','hw.ramSize':'3072','hw.camera.front':'none','hw.camera.back':'none','hw.audioInput':'yes','hw.audioOutput':'yes'}
+          p.write_text('\n'.join([l for l in p.read_text().splitlines() if l.split('=',1)[0].strip() not in overrides]+[f'{k}={v}' for k,v in overrides.items()])+'\n')
+          PY
+          "$sdk/emulator/emulator" -list-avds | grep -Fx Vivian_API33
+          echo 'MINITOOLS_AVD=Vivian_API33' >> "$GITHUB_ENV"
+          echo 'MINITOOLS_GRADLE=../android/gradlew' >> "$GITHUB_ENV"
+      - name: Prepare audio and display
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils xvfb
+          if pulseaudio --check; then
+            echo 'VALIDATION_PA_STARTED=false' >> "$GITHUB_ENV"
+          else
+            echo 'VALIDATION_PA_STARTED=true' >> "$GITHUB_ENV"
+          fi
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+          dpkg-query -W libpulse0 pulseaudio
+          if ! /sbin/ldconfig -p | grep -E 'libpulse(-simple)?[.]so'; then
+            echo 'PA_LDCONFIG_NO_MATCH'
+          fi
+          dpkg -L libpulse0 | grep -E 'libpulse[^/]*[.]so' || echo 'PA_PACKAGE_NO_MATCH'
+          qemu="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          if [ -x "$qemu" ]; then
+            echo 'QEMU_LINK_DEPENDENCIES'
+            ldd "$qemu" | grep -E 'pulse|not found' || echo 'QEMU_LDD_NO_MATCH'
+          else
+            echo 'QEMU_EXPECTED_PATH_NOT_FOUND'
+            find "$ANDROID_HOME/emulator/qemu" -type f -name 'qemu-system-*' -printf '%p\n' || true
+          fi
+          find "$ANDROID_HOME/emulator" -name 'libpulse*.so*' -printf 'BUNDLED_PULSE %p\n'
+          python3 - <<'PY'
+          import ctypes
+          for name in ('libpulse.so.0','libpulse-simple.so.0'):
+              try:
+                  ctypes.CDLL(name)
+                  print('HOST_DLOPEN',name,'PASS')
+              except OSError:
+                  print('HOST_DLOPEN',name,'FAIL')
+          PY
+          server="$(pactl info | sed -n 's/^Server String: //p')"
+          case "$server" in unix:/*) socket="${server#unix:}";; /*) socket="$server";; *) echo '::error::Unexpected non-local PulseAudio server'; exit 1;; esac
+          test -S "$socket"
+          echo "PULSE_RUNTIME ${XDG_RUNTIME_DIR:-unset}"
+          echo "PULSE_SOCKET $socket"
+          if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+            test ! -f "$XDG_RUNTIME_DIR/pulse/pid" || echo 'PULSE_PID_FILE present'
+          fi
+          # S4: native server discovery, matching the positive control.
+          unset PULSE_SERVER QEMU_PA_SERVER
+          pactl info >/dev/null
+          echo 'S4_NATIVE_SERVER_DISCOVERY'
+          Xvfb :99 -screen 0 1024x768x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          echo 'DISPLAY=:99' >> "$GITHUB_ENV"
+      - name: Install locked dependencies and configure test
+        run: |
+          set -euo pipefail
+          npm ci
+          npm ci --prefix test
+          printf '%s\n' '{"platform":"android","fast":false,"verbose":false,"polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120},"app.start":{"android":120}}}}' > test/test.config.local.json
+          node test/run.ts config check
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline android
+      - name: Independent full Self-Test
+        id: selftest
+        if: ${{ inputs.mode == 'selftest' }}
+        run: python3 scripts/toolchain_selftest_evidence.py run android
+      - name: Confirm Self-Test cleanup
+        id: selftest_cleanup
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/vivian-selftest-evidence"
+          test -d "$evidence"
+          set +e
+          node test/run.ts devices clear all >> "$evidence/stderr.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("test/.minitools-devices.json")
+          if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
+              raise SystemExit("SELFTEST_CLEANUP registry not empty")
+          PY
+          PYTHONPATH=scripts python3 - <<'PY'
+          import linux_fast_regression as check
+          if check.devices() or check.modules():
+              raise SystemExit("SELFTEST_CLEANUP resources remain")
+          PY
+          python3 scripts/toolchain_validation_cleanup.py verify android
+          echo 'SELFTEST_CLEANUP PASS'
+      - name: Archive Self-Test evidence privately
+        id: selftest_archive
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: python3 scripts/toolchain_selftest_evidence.py archive android
+      - name: Execute selected product case
+        if: ${{ inputs.mode == 'product' }}
+        id: product
+        env:
+          CASE_ID: ${{ inputs.case }}
+        run: python3 scripts/product_case_evidence.py run android
+      - name: Archive product evidence privately
+        if: ${{ always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        id: product_archive
+        env:
+          CASE_ID: ${{ inputs.case }}
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          VIVIAN_EVIDENCE_MAX_FILE_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_FILE_BYTES || '64000000' }}
+          VIVIAN_EVIDENCE_MAX_TOTAL_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_TOTAL_BYTES || '128000000' }}
+        run: python3 scripts/product_case_evidence.py archive android
+      - name: Two independent CLI sessions on one emulator
+        if: ${{ (inputs.mode == 'retained') }}
+        id: repeat
+        run: python3 scripts/linux_fast_regression.py
+      - name: Archive each round privately
+        id: a01_archive
+        if: ${{ always() && ((inputs.mode == 'retained')) && steps.repeat.outcome != 'skipped' && steps.repeat.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: PYTHONPATH=scripts python3 -c 'from archive_linux_repeat_a01 import main; raise SystemExit(main(2))'
+      - name: Archive independent A01 System Health evidence privately
+        if: ${{ always() && ((inputs.mode == 'retained')) && steps.repeat.outcome != 'skipped' && steps.repeat.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          A01_ORIGINAL_ARCHIVE: ${{ steps.a01_archive.outcome }}
+        run: python3 scripts/toolchain_a01_health_evidence.py deliver android repeat
+      - name: Verify final resources before audio teardown
+        if: ${{ always() && (steps.selftest.outcome == 'success' || steps.selftest.outcome == 'failure' || steps.repeat.outcome == 'success' || steps.repeat.outcome == 'failure' || steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        run: |
+          python3 scripts/toolchain_validation_cleanup.py verify android
+          if [ "${VALIDATION_PA_STARTED:-false}" = true ]; then
+            pulseaudio --kill
+            if pulseaudio --check; then
+              echo 'VALIDATION_PA_TEARDOWN FAIL'
+              exit 1
+            fi
+            echo 'VALIDATION_PA_TEARDOWN PASS'
+          else
+            echo 'VALIDATION_PA_TEARDOWN preexisting daemon preserved'
+          fi
+
+  macos-android:
+    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-android' && inputs.mode != 'retained' }}
+    permissions:
+      contents: read
+    runs-on: macos-15-intel
+    # One explicitly authorized Android A-01 validation with private evidence chunk readback.
+    # Bounded diagnostics run; no prolonged unattended emulation.
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify checkout identity
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check public source policy
+        run: python3 scripts/public_guard.py
+      - name: Verify private evidence destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Private evidence credentials unavailable"; exit 1; }
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true || { echo "::error::Private evidence destination is unavailable or token lacks write permission"; exit 1; }
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            test/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix test ci
+      - name: Set up Java 21 for Android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Provision Android SDK and emulator
+        run: |
+          uname -m
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then
+            manager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          fi
+          test -n "$manager"
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          export PATH="$(dirname "$manager"):$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "MINITOOLS_AVD=Vivian_API33"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$(dirname "$manager")" "$sdk_root/platform-tools" "$sdk_root/emulator" >> "$GITHUB_PATH"
+          "$manager" --sdk_root="$sdk_root" "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-33;google_apis;x86_64"
+          "$sdk_root/emulator/emulator" -accel-check
+          printf 'no\n' | avdmanager create avd --name Vivian_API33 --package "system-images;android-33;google_apis;x86_64" --device pixel_6
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path.home() / '.android' / 'avd'
+          config = root / 'Vivian_API33.avd' / 'config.ini'
+          if not config.is_file():
+              raise SystemExit(f'AVD config missing: {config}')
+          overrides = {
+              'hw.lcd.width': '480',
+              'hw.lcd.height': '800',
+              'hw.lcd.density': '160',
+              'hw.ramSize': '2048',
+              'hw.camera.front': 'none',
+              'hw.camera.back': 'none',
+              'hw.audioInput': 'yes',
+              'hw.audioOutput': 'yes',
+          }
+          lines = [line for line in config.read_text().splitlines()
+                   if line.split('=', 1)[0].strip() not in overrides]
+          lines.extend(f'{key}={value}' for key, value in overrides.items())
+          config.write_text('\n'.join(lines) + '\n')
+          for key, value in overrides.items():
+              print(f'{key}={value}')
+          PY
+          "$sdk_root/emulator/emulator" -list-avds
+      - name: Provision host audio tools
+        run: |
+          brew install switchaudio-osx
+          brew install --cask blackhole-2ch
+          echo "Installed audio driver:"
+          ls -ld /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          echo "Audio devices before CoreAudio reload:"
+          SwitchAudioSource -a -t input
+          SwitchAudioSource -a -t output
+          if ! (SwitchAudioSource -a -t input | grep -Fxq 'BlackHole 2ch') || ! (SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'); then
+            echo "Reloading CoreAudio on disposable runner"
+            sudo launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          fi
+          for attempt in {1..12}; do
+            inputs="$(SwitchAudioSource -a -t input || true)"
+            outputs="$(SwitchAudioSource -a -t output || true)"
+            if grep -Fxq 'BlackHole 2ch' <<< "$inputs" && grep -Fxq 'BlackHole 2ch' <<< "$outputs"; then
+              echo "BlackHole input and output detected"
+              printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+              exit 0
+            fi
+            echo "CoreAudio device detection attempt $attempt/12"
+            sleep 5
+          done
+          printf 'Inputs:\n%s\nOutputs:\n%s\n' "$inputs" "$outputs"
+          echo "::error::BlackHole unavailable after CoreAudio reload; A-01 NOT_TESTED"
+          exit 1
+      - name: Configure Android cloud boot allowance
+        run: |
+          test ! -e test/test.config.local.json
+          printf '%s\n' '{"fast":false,"verbose":false,"polling":{"androidReady":{"maxAttempts":450,"intervalMs":2000}},"timeouts":{"commands":{"app.build":{"android":900},"app.clear":{"android":120},"app.start":{"android":120}}}}' > test/test.config.local.json
+          test -x android/gradlew
+          echo "MINITOOLS_GRADLE=../android/gradlew" >> "$GITHUB_ENV"
+          ./android/gradlew --version
+          (cd test && node --experimental-strip-types run.ts config check)
+      - name: MiniTools read-only environment check
+        if: ${{ inputs.mode == 'product' }}
+        id: envcheck
+        run: |
+          cd test
+          node --experimental-strip-types run.ts self test env android --verbose
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline android
+      - name: Independent full Self-Test
+        id: selftest
+        if: ${{ inputs.mode == 'selftest' }}
+        run: python3 scripts/toolchain_selftest_evidence.py run android
+      - name: Confirm Self-Test cleanup
+        id: selftest_cleanup
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/vivian-selftest-evidence"
+          test -d "$evidence"
+          set +e
+          node test/run.ts devices clear all >> "$evidence/stderr.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("test/.minitools-devices.json")
+          if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
+              raise SystemExit("SELFTEST_CLEANUP registry not empty")
+          PY
+          python3 scripts/toolchain_validation_cleanup.py verify android
+          echo 'SELFTEST_CLEANUP PASS'
+      - name: Archive Self-Test evidence privately
+        id: selftest_archive
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: python3 scripts/toolchain_selftest_evidence.py archive android
+      - name: Execute selected product case
+        if: ${{ inputs.mode == 'product' }}
+        id: product
+        env:
+          CASE_ID: ${{ inputs.case }}
+        run: python3 scripts/product_case_evidence.py run android
+      - name: Archive product evidence privately
+        if: ${{ always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        id: product_archive
+        env:
+          CASE_ID: ${{ inputs.case }}
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          VIVIAN_EVIDENCE_MAX_FILE_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_FILE_BYTES || '64000000' }}
+          VIVIAN_EVIDENCE_MAX_TOTAL_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_TOTAL_BYTES || '128000000' }}
+        run: python3 scripts/product_case_evidence.py archive android
+      - name: Verify final resources
+        if: ${{ always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        run: python3 scripts/toolchain_validation_cleanup.py verify android
+
+  macos-ios:
+    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-ios' && inputs.mode != 'retained' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify checkout identity
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check public source policy
+        run: python3 scripts/public_guard.py
+      - name: Verify private evidence destination
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/xenixcom/mailbox --jq '.private == true and .permissions.push == true')" = true
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            test/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix test
+      - name: Select available iPhone simulator
+        run: |
+          xcodebuild -version
+          xcrun simctl list -j devices available > "$RUNNER_TEMP/vivian-devices.json"
+          name="$(python3 - "$RUNNER_TEMP/vivian-devices.json" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))['devices']
+          for runtime, entries in sorted(devices.items(), reverse=True):
+              for device in entries:
+                  if 'iOS' in runtime and device['name'].startswith('iPhone') and device.get('isAvailable') and device['state'] == 'Shutdown':
+                      print(device['name'])
+                      sys.exit(0)
+          raise SystemExit('No available shutdown iPhone simulator')
+          PY
+          )"
+          echo "MINITOOLS_IOS=$name" >> "$GITHUB_ENV"
+          echo "Selected simulator: $name"
+      - name: Provision reference audio loopback tools
+        run: |
+          brew install switchaudio-osx
+          brew install --cask blackhole-2ch
+          ls -ld /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          if ! (SwitchAudioSource -a -t input | grep -Fxq 'BlackHole 2ch') || ! (SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'); then
+            sudo launchctl kickstart -k system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          fi
+          for attempt in {1..12}; do
+            inputs="$(SwitchAudioSource -a -t input || true)"
+            outputs="$(SwitchAudioSource -a -t output || true)"
+            if grep -Fxq 'BlackHole 2ch' <<< "$inputs" && grep -Fxq 'BlackHole 2ch' <<< "$outputs"; then
+              echo 'BlackHole input and output confirmed'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo '::error::BlackHole unavailable; A-01 NOT_TESTED'
+          exit 1
+      - name: Verify read-only MiniTools iOS environment
+        if: ${{ inputs.mode == 'product' }}
+        id: env
+        run: node --experimental-strip-types test/run.ts self test env ios --verbose
+      - name: Configure iOS validation
+        run: |
+          test ! -e test/test.config.local.json
+          printf '%s\n' '{"fast":false,"verbose":false,"timeouts":{"commands":{"platform.ready":{"ios":420}}}}' > test/test.config.local.json
+      - name: Verify initial validation resources
+        run: python3 scripts/toolchain_validation_cleanup.py baseline ios
+      - name: Independent full Self-Test
+        id: selftest
+        if: ${{ inputs.mode == 'selftest' }}
+        run: python3 scripts/toolchain_selftest_evidence.py run ios
+      - name: Confirm Self-Test cleanup
+        id: selftest_cleanup
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/vivian-selftest-evidence"
+          test -d "$evidence"
+          set +e
+          node test/run.ts devices clear all >> "$evidence/stderr.log" 2>&1
+          rc=$?
+          set -e
+          test "$rc" -eq 0
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("test/.minitools-devices.json")
+          if p.is_symlink() or (p.exists() and json.loads(p.read_text()) != []):
+              raise SystemExit("SELFTEST_CLEANUP registry not empty")
+          PY
+          python3 scripts/toolchain_validation_cleanup.py verify ios
+          echo 'SELFTEST_CLEANUP PASS'
+      - name: Archive Self-Test evidence privately
+        id: selftest_archive
+        if: ${{ always() && (inputs.mode == 'selftest') && steps.selftest.outcome != 'skipped' && steps.selftest.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+        run: python3 scripts/toolchain_selftest_evidence.py archive ios
+      - name: Execute selected product case
+        if: ${{ inputs.mode == 'product' }}
+        id: product
+        env:
+          CASE_ID: ${{ inputs.case }}
+        run: python3 scripts/product_case_evidence.py run ios
+      - name: Archive product evidence privately
+        if: ${{ always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        id: product_archive
+        env:
+          CASE_ID: ${{ inputs.case }}
+          GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
+          VIVIAN_EVIDENCE_MAX_FILE_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_FILE_BYTES || '64000000' }}
+          VIVIAN_EVIDENCE_MAX_TOTAL_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_TOTAL_BYTES || '128000000' }}
+        run: python3 scripts/product_case_evidence.py archive ios
+      - name: Verify final resources
+        if: ${{ always() && (steps.product.outcome == 'success' || steps.product.outcome == 'failure') }}
+        run: python3 scripts/toolchain_validation_cleanup.py verify ios

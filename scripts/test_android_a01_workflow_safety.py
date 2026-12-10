@@ -7,7 +7,7 @@ import android_a01_diagnostics as diag
 import subprocess
 import unittest
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/vivian-android-a01-once.yml"
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/vivian-validation.yml"
 
 
 def step_body(source, name):
@@ -25,50 +25,33 @@ def block_script(step):
 class WorkflowSafety(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = WORKFLOW.read_text()
+        source = WORKFLOW.read_text()
+        cls.source = source.split("\n  macos-android:\n", 1)[1].split("\n  macos-ios:\n", 1)[0]
 
-    def test_private_mailbox_read_and_write_checked_before_expensive_provision(self):
-        source = self.source
-        check = step_body(source, "Verify private A-01 evidence destination")
+    def test_private_mailbox_checked_before_provision(self):
+        check = step_body(self.source, "Verify private evidence destination")
         self.assertIn("secrets.REMOTE_MAILBOX_TOKEN", check)
         self.assertIn(".private == true and .permissions.push == true", check)
-        self.assertLess(source.index("Verify private A-01 evidence destination"),
-                        source.index("Provision Android SDK and emulator"))
-        self.assertLess(source.index("Verify private A-01 evidence destination"),
-                        source.index("Provision host audio tools"))
+        self.assertLess(self.source.index("Verify private evidence destination"),
+                        self.source.index("Provision Android SDK and emulator"))
 
-    def test_archive_runs_after_a01_before_emulator_cleanup_and_is_private(self):
-        source = self.source
-        a01 = step_body(source, "Execute Android A-01 using unchanged MiniTools")
-        archive = step_body(source, "Archive A-01 raw evidence to private mailbox")
-        self.assertIn("python3 scripts/android_a01_report.py", a01)
-        self.assertIn("exit \"$rc\"", a01)
-        self.assertIn("if: always()", archive)
-        self.assertIn("steps.a01.outcome != 'skipped'", archive)
+    def test_archive_runs_after_case_even_on_failure(self):
+        product = step_body(self.source, "Execute selected product case")
+        archive = step_body(self.source, "Archive product evidence privately")
+        self.assertIn("product_case_evidence.py run android", product)
+        self.assertNotIn("GH_TOKEN:", product)
+        self.assertIn("always()", archive)
+        self.assertIn("steps.product.outcome == 'failure'", archive)
         self.assertIn("secrets.REMOTE_MAILBOX_TOKEN", archive)
-        self.assertIn("python3 scripts/archive_android_a01_once.py", archive)
-        self.assertLess(source.index("Execute Android A-01 using unchanged MiniTools"),
-                        source.index("Archive A-01 raw evidence to private mailbox"))
-        self.assertLess(source.index("Archive A-01 raw evidence to private mailbox"),
-                        source.index("Shut down retained Android emulator"))
-        self.assertNotIn("GH_TOKEN:", a01)
+        self.assertIn("product_case_evidence.py archive android", archive)
+        self.assertLess(self.source.index("Execute selected product case"),
+                        self.source.index("Archive product evidence privately"))
 
-    def test_shell_blocks_parse_without_executing_commands(self):
-        for name in ("Verify private A-01 evidence destination", "Session summary",
-                     "Execute Android A-01 using unchanged MiniTools"):
-            with self.subTest(step=name):
-                script = block_script(step_body(self.source, name))
-                self.assertTrue(script.strip())
-                result = subprocess.run(["bash", "-n"], input=script, text=True,
-                                        capture_output=True, check=False)
-                self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_summary_does_not_publish_raw_log_or_wav(self):
-        summary = step_body(self.source, "Session summary")
-        self.assertIn("steps.archive.outcome", summary)
-        self.assertNotIn("events.jsonl", summary)
-        self.assertNotIn("capture.wav", summary)
-        self.assertNotIn("run.log", summary)
+    def test_preflight_shell_parses(self):
+        script = block_script(step_body(self.source, "Verify private evidence destination"))
+        result = subprocess.run(["bash", "-n"], input=script, text=True,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class LaunchDiagnostics(unittest.TestCase):
@@ -127,14 +110,6 @@ class LaunchDiagnostics(unittest.TestCase):
             result = diag.snapshot("emulator-5554", [("recent_logcat", ["logcat", "-d"])])
             self.assertIn(b"source_bytes=5 stored_bytes=5 selection=tail truncated=false", result)
             self.assertTrue(result.endswith(b"short"))
-
-    def test_workflow_wires_private_diagnostics_before_reporter(self):
-        source = WORKFLOW.read_text()
-        self.assertIn("android_a01_diagnostics.py verify-apk", source)
-        body = step_body(source, "Execute Android A-01 using unchanged MiniTools")
-        self.assertLess(body.index("android_a01_diagnostics.py run"), body.index("android_a01_report.py"))
-        self.assertNotIn("cat test/reports/android/run.log", body)
-
 
 if __name__ == "__main__":
     unittest.main()
