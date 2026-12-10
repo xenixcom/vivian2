@@ -118,12 +118,17 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   const source=a03ContinuousTone(plan.playbackMs);
   writeFileSync(`reports/${api.platform}/a03-stimulus-before.wav`,source);
   writeFileSync(`${report}/stimulus.wav`,source);
+  // iOS follows the proven A-01 order: activate recording before host playback.
+  // Keep the accepted Android playback lead and operation order unchanged.
+  if(api.platform==='ios'){await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');}
   let done=false,playError:unknown;
   const player=api.run('test.audio.before').then(()=>{done=true;},e=>{done=true;playError=e;});
   try{
-    await api.sleep(plan.leadMs);
-    check(!done,'continuous playback ended before start');
-    await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');
+    if(api.platform!=='ios'){
+      await api.sleep(plan.leadMs);
+      check(!done,'continuous playback ended before start');
+      await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');
+    }
     await api.sleep(plan.recordingMs);
     check(!done,'continuous playback ended before pause');
     await api.run('test.pause');await awaitFresh(api,report,baseline,'pause_resolved');
