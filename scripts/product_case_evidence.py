@@ -81,9 +81,22 @@ def archive(target):
                    and f"[CLEANUP] platform={target} status=PASS" in lines
                    and (case == "A-01" and "[A-01] checkpoint=assertions_passed" in lines
                         or case != "A-01" and declared in ("PASS", "PASS_WITH_WARNING")))
+        case_ok = (case_ok and lines.count(f"[TEST_RESULT] platform={target} status={status} exitCode=0") == 1
+                   and not any(line.startswith(f"[NOT_TESTED] {case}:") for line in lines))
         result.update(cli_status=status, case_verified=case_ok)
     except Exception:
-        result.update(archive_complete=False, case_verified=False)
+        result.update(case_verified=False)
+    # Optional A-01 diagnostic sidecar stays separate from the product verdict.
+    if case == "A-01" and result.get("archive_complete") and result.get("archive_readback_verified"):
+        try:
+            import toolchain_a01_health_evidence as health
+            staged = folder / "system-health"
+            health.stage(base, set(), staged)
+            reference = health.h.digest(health.h.read(ROOT / "test/core/assets/tone.wav", 16_000_000))
+            result["system_health_delivery"] = health.archive(
+                agent, staged, base, sha, sys.platform, target, reference)
+        except Exception:
+            result["system_health_delivery"] = "INCOMPLETE"
     agent.publish("validation.json", result)
     complete = result.get("archive_complete") and result.get("archive_readback_verified")
     print("PRODUCT_CASE_ARCHIVE", "COMPLETE" if complete else "INCOMPLETE")

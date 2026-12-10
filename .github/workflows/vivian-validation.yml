@@ -246,7 +246,7 @@ jobs:
           fi
 
   macos-android:
-    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-android' && inputs.mode != 'retained' }}
+    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-android' }}
     permissions:
       contents: read
     runs-on: macos-15-intel
@@ -257,6 +257,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Reject unsupported retained mode
+        if: ${{ inputs.mode == 'retained' }}
+        run: |
+          echo 'Retained regression is available on Linux Android only'
+          exit 2
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -427,10 +432,15 @@ jobs:
         run: python3 scripts/toolchain_validation_cleanup.py verify android
 
   macos-ios:
-    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-ios' && inputs.mode != 'retained' }}
+    if: ${{ github.event.repository.private == false && inputs.platform == 'macos-ios' }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
+      - name: Reject unsupported retained mode
+        if: ${{ inputs.mode == 'retained' }}
+        run: |
+          echo 'Retained regression is available on Linux Android only'
+          exit 2
       - name: Checkout exact revision
         uses: actions/checkout@v4
         with:
