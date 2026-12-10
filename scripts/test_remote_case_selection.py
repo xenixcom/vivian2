@@ -90,18 +90,18 @@ class RemoteCaseTests(unittest.TestCase):
         self.assertEqual(result['declared_status'], 'FAIL')
         self.assertFalse(agent.integrity_failed)
 
-    def test_incomplete_case_evidence_preserved(self):
-        result = self.execute_case('A-03', status='INCOMPLETE', child_exit=1,
+    def test_not_tested_case_evidence_preserved(self):
+        result = self.execute_case('A-03', status='NOT_TESTED', child_exit=1,
                                    required=('events.jsonl', 'capture.wav'))
         self.assertFalse(result['ok'])
         self.assertFalse(result['case_verified'])
         self.assertEqual(result['test_exit'], 1)
         self.assertTrue(result['archive_complete'])
         self.assertTrue(result['archive_readback_verified'])
-        self.assertEqual(result['declared_status'], 'INCOMPLETE')
+        self.assertEqual(result['declared_status'], 'NOT_TESTED')
 
-    def test_incomplete_cannot_pass_on_zero_exit(self):
-        result = self.execute_case('A-03', status='INCOMPLETE', child_exit=0)
+    def test_not_tested_cannot_pass_on_zero_exit(self):
+        result = self.execute_case('A-03', status='NOT_TESTED', child_exit=0)
         self.assertFalse(result['ok'])
         self.assertFalse(result['case_verified'])
         self.assertTrue(result['archive_readback_verified'])

@@ -160,7 +160,7 @@ export default {id:'A-03',steps:[{order:30,async run(api){
     Object.values(statuses).includes('PASS_WITH_WARNING')?'PASS_WITH_WARNING':'PASS';
   // The independently controlled module tests cover exact admitted PCM, not OS loopback.
   const required=['events.jsonl','pause-first.wav','pause-second.wav','capture.wav','stimulus.wav','ref-before.wav','ref-after.wav','ref-joined.wav','segment-before.wav','segment-after.wav','segment-joined.wav','acoustic.json'];
-  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status:status==='NOT_TESTED'?'INCOMPLETE':status,
+  writeFileSync(`${report}/evidence.json`,JSON.stringify({schema:1,case:'A-03',status,
     verdict:status,checkpointGate:'PASS',result,plan,rawDurationBelowNominalTotal,acousticStatuses:statuses,required}));
   if(status==='FAIL')api.fail('A-03: relative acoustic comparison failed');
   if(status==='NOT_TESTED'){api.say('[NOT_TESTED] A-03: acoustic or pause-exclusion evidence insufficient');api.fail('A-03: test did not establish all required evidence');}

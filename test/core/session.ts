@@ -92,7 +92,6 @@ let linuxAudio:ReturnType<typeof createLinuxAudio>|undefined;
 let linuxResources:ReturnType<typeof createLinuxAudioResources>|undefined;
 let linuxEnv:Record<string,string>|undefined;
 let linuxRoutes:string[]|undefined;
-let linuxExperimentRoutes:string[]|undefined;
 let linuxShutdownConfirmed=true;
 let linuxResourceToken:string|undefined;
 let linuxServer:Pick<LinuxOwner,'hostBoot'|'server'>|undefined;
@@ -145,22 +144,6 @@ export async function cleanup(status: number) {
     try{
       if(!linuxSafe)throw Error('Linux audio identity unconfirmed; preserving resources');
       if(!linuxShutdownConfirmed)throw Error('Emulator shutdown unconfirmed; preserving Linux audio resources');
-      if(linuxExperimentRoutes){
-        const current=(await readLinuxRoutes()).map(x=>x.trim());
-        const original=linuxRoutes?.map(x=>x.trim());
-        const allowed=[new Set([linuxExperimentRoutes[0],original?.[0]]),new Set([linuxExperimentRoutes[1],original?.[1],linuxExperimentRoutes[0].slice(0,-8)])];
-        if(current.some((x,i)=>!allowed[i].has(x)))throw Error('S3 external default route changed; refusing overwrite or disposal');
-        // auto_null may have disappeared; restore surviving original devices before disposal.
-        const kinds=['source','sink'];
-        for(let i=0;i<2;i++){
-          if(!original?.[i]||current[i]===original[i])continue;
-          const devices=JSON.parse(await pulseRun(['pactl','--format=json','list',kinds[i]+'s']));
-          if(devices.some((d:{name:string})=>d.name===original[i])){
-            await pulseRun(['pactl','set-default-'+kinds[i],original[i]]);
-            if((await pulseRun(['pactl','get-default-'+kinds[i]])).trim()!==original[i])throw Error('S3 original route readback mismatch');
-          }
-        }
-      }
       await confirmLinuxServer();
       await linuxResources.dispose({emulatorStopped:true});
       if(linuxRoutes&&JSON.stringify(await readLinuxRoutes())!==JSON.stringify(linuxRoutes))throw Error('Linux default route restore mismatch');
@@ -253,7 +236,6 @@ export async function prepareSession(){
     let resources:Awaited<ReturnType<ReturnType<typeof createLinuxAudioResources>['create']>>;
     if(live.length){
       if(live.length!==1||live[0].name!==ctx.AVD||live[0].state!=='device')fail('Linux requires one verified toolkit-owned emulator');
-      if(process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1')fail('Default route experiment cannot reuse a retained emulator');
       const record=await currentOwner(live[0]);
       if(!record?.linux||!record.linuxRoutes)fail('Existing Linux emulator not owned by this toolkit; not taking ownership');
       const saved=record.linux;
@@ -265,7 +247,6 @@ export async function prepareSession(){
       startEmulatorLog(record.logFile,true);say(`[REUSE] reused android ${ctx.id}`);
     }else{
       if(owners().some(o=>o.linux))fail('Retained Linux ownership record without live emulator; inspect before creating resources');
-      if(options.fast&&process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1')fail('Default route experiment does not support --fast');
       if(options.fast){const {serverIdentity}=await import('./experimental/linux-live-audio-identity.mjs');linuxServer=serverIdentity();}
       linuxRoutes=await readLinuxRoutes();
       linuxResourceToken=randomUUID().replace(/-/g,'');
@@ -274,16 +255,6 @@ export async function prepareSession(){
     }
     await confirmLinuxServer();
     linuxEnv=resources.environment;
-    // S3 experiment only: select explicit defaults on disposable CI host.
-    if(!reusedDevice&&process.env.VIVIAN_EXPERIMENT_PA_ROUTES==='1'){
-      if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Linux')fail('S3 route experiment requires Linux CI');
-      linuxExperimentRoutes=[resources.input,resources.output];
-      await pulseRun(['pactl','set-default-source',resources.input]);
-      await pulseRun(['pactl','set-default-sink',resources.output]);
-      const actual=(await readLinuxRoutes()).map(x=>x.trim());
-      if(JSON.stringify(actual)!==JSON.stringify(linuxExperimentRoutes))fail('S3 default route readback mismatch');
-      log('[S3] explicit default routes verified\n');
-    }
     linuxAudio=createLinuxAudio(pulseRun,resources);
     ctx.audioSink=resources.input.slice(0,-8);
     if(config.audio.hostVolumePolicy==='observe')notTested('Linux host volume enforcement disabled by observe policy');
@@ -308,12 +279,7 @@ export async function prepareSession(){
     if(!ctx.id){
       if(linux&&devices.code)fail('Cannot confirm Android device inventory');
       if(!devices.code && /^emulator-/m.test(text(devices)))fail('An emulator is already running; not taking ownership');
-      let a=action('platform.boot');
-      // S5: isolate the successful Echo launch argument set on disposable Linux CI.
-      if(linux&&process.env.VIVIAN_EXPERIMENT_ECHO_BOOT==='1'){
-        if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_OS!=='Linux')fail('S5 requires Linux CI');
-        a={...a,argv:[a.argv[0],'-avd',ctx.AVD,...(process.env.VIVIAN_EXPERIMENT_NO_WINDOW==='1'?['-no-window']:[]),'-no-snapshot-load','-no-snapshot-save',...(process.env.VIVIAN_EXPERIMENT_AUTO_GPU==='1'?[]:['-gpu','swiftshader_indirect']),'-no-boot-anim','-allow-host-audio']};
-      }
+      const a=action('platform.boot');
       trace(a.argv);log(`[SHUTDOWN_GRACE] ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=${config.android.emulatorWaitTimeBeforeKill}\n`);
       const path=options.fast?`.minitools-runtime/emulator-${randomUUID()}.log`:'reports/android/emulator.log';
       if(linux)linuxLogFile=path;

@@ -49,7 +49,7 @@ class EvidenceBudgetTests(unittest.TestCase):
                 write(report / name, size)
             write(base / "run.log", 10_000_000)
             (report / "evidence.json").write_text(json.dumps({"schema": 1, "case": "A-03",
-                "status": "INCOMPLETE", "required": list(sizes)}))
+                "status": "NOT_TESTED", "required": list(sizes)}))
             stored = {}
             def put(endpoint, body):
                 self.assertNotIn(endpoint, stored)
@@ -61,7 +61,7 @@ class EvidenceBudgetTests(unittest.TestCase):
                 agent.verify_archive_readback(result)
                 self.assertTrue(result["archive_complete"])
                 self.assertTrue(result["archive_readback_verified"])
-                self.assertEqual(result["declared_status"], "INCOMPLETE")
+                self.assertEqual(result["declared_status"], "NOT_TESTED")
                 total = sum(f["bytes"] for f in result["archive_files"])
                 self.assertGreater(total, 36_000_000)
                 self.assertTrue(list(stored)[-1].endswith("/manifest.json"))

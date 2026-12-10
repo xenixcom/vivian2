@@ -44,7 +44,7 @@ iOS optional native diagnostic unavailable 不等於 A-01 失敗，也不等於�
 
 ## 正式依賴與歷史資料
 
-core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 experimental，linux-live-audio-identity.mjs 與 linux-owner-record.mjs 是正式 Session 相依，不可任意刪除；linux-owner-emulator-test.mjs 亦供 retained-session regression 驗證。其他研究 fixture 與既有歷史流程保留，不以路徑名稱推斷可以移除。上游手冊與現行指南分開維護。
+core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 experimental，linux-live-audio-identity.mjs 與 linux-owner-record.mjs 是正式 Session 相依，不可任意刪除；linux-owner-emulator-test.mjs 亦供 retained-session regression 驗證。S3/S5 啟動與路由實驗已從正式 Core 移除；歷史實驗保留於既有 Git 版本，不是現行流程的必要條件。其他 fixture 依實際依賴清查。上游手冊與現行指南分開維護。
 
 ## Workflow 索引
 
@@ -61,7 +61,6 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 | vivian-android-remote.yml | 遠端開發入口，非正式驗收 |
 | remote-agent-unit.yml | 遠端開發離線測試 |
 | vivian-ios-a01.yml | 歷史雙平台選擇 A-01 入口 |
-| vivian-linux-a01.yml | Linux S10 port isolation 研究 |
 | vivian-linux-repeat-a01.yml | 同 boot repeated A-01 實驗 |
 | vivian-linux-owner-emulator.yml | emulator ownership binding |
 | vivian-linux-owner-live.yml | 真實 PulseAudio identity |
