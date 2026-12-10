@@ -51,11 +51,14 @@ class RemoteCaseTests(unittest.TestCase):
             (report / 'evidence.json').write_text(json.dumps({'schema': 1, 'case': case, 'status': status, 'required': list(required)}))
         (self.base / 'run.log').write_text(f'[TEST_CASE] {marker or case} selected=true\n[TEST_RESULT] platform=android status={status} exitCode=0\n[FAST] retained android emulator-5554\n[CLEANUP] platform=android status=PASS\n[SESSION_RESULT] platform=android status={status} exitCode=0\n')
 
-    def execute_case(self, case='A-02', **kwargs):
+    def execute_case(self, case='A-02', *, child_exit=0, **kwargs):
         def invoke(argv, **opts):
             self.assertEqual(argv, ['./run', 'test', 'android', '--test', case, '--fast', '--verbose'])
             self.write_case(case, **kwargs)
-            return {'exit': 0, 'stdout': '', 'stderr': ''}
+            if child_exit:
+                log = self.base / 'run.log'
+                log.write_text(log.read_text().replace('exitCode=0', f'exitCode={child_exit}'))
+            return {'exit': child_exit, 'stdout': '', 'stderr': ''}
         with patch.object(agent, 'invoke', side_effect=invoke):
             return agent.execute({'op': 'test', 'case': case})
 
@@ -76,6 +79,37 @@ class RemoteCaseTests(unittest.TestCase):
         result = self.execute_case('L-01', status='PASS_WITH_WARNING', required=('metrics.json',))
         self.assertTrue(result['ok'])
         self.assertEqual(result['declared_status'], 'PASS_WITH_WARNING')
+
+    def test_failed_case_evidence_preserved(self):
+        result = self.execute_case('D-12', status='FAIL', child_exit=1)
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['case_verified'])
+        self.assertEqual(result['test_exit'], 1)
+        self.assertTrue(result['archive_complete'])
+        self.assertTrue(result['archive_readback_verified'])
+        self.assertEqual(result['declared_status'], 'FAIL')
+
+    def test_incomplete_case_evidence_preserved(self):
+        result = self.execute_case('A-03', status='INCOMPLETE', child_exit=1,
+                                   required=('events.jsonl', 'capture.wav'))
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['case_verified'])
+        self.assertEqual(result['test_exit'], 1)
+        self.assertTrue(result['archive_complete'])
+        self.assertTrue(result['archive_readback_verified'])
+        self.assertEqual(result['declared_status'], 'INCOMPLETE')
+
+    def test_incomplete_cannot_pass_on_zero_exit(self):
+        result = self.execute_case('A-03', status='INCOMPLETE', child_exit=0)
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['case_verified'])
+        self.assertTrue(result['archive_readback_verified'])
+
+    def test_unknown_status_rejected(self):
+        result = self.execute_case('D-12', status='UNKNOWN')
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['archive_complete'])
+        self.assertEqual(self.store, {})
 
     def test_missing_declaration(self):
         result = self.execute_case(declaration=False)

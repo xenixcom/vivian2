@@ -33,6 +33,21 @@ async function recorderCache() {
   }));
   return { present, files };
 }
+// A-03 reads the checkpoint only after the native Pause has completed.
+async function savePausedWav(name: 'pause-first.wav' | 'pause-second.wav') {
+  const cache = await recorderCache();
+  if (!cache.present || cache.files.length !== 1) throw Error('Expected one Recorder cache file');
+  const file = cache.files[0];
+  if (file.type !== 'file' || !file.name.endsWith('.wav') || !Number.isSafeInteger(file.size) || file.size <= 44) throw Error('Invalid pause checkpoint');
+  const read = await Filesystem.readFile({ directory: Directory.Cache, path: `recorder/${file.name}` });
+  if (typeof read.data !== 'string') throw Error('Pause checkpoint was not base64');
+  const after = await recorderCache();
+  if (!after.present || after.files.length !== 1 || after.files[0].name !== file.name || after.files[0].size !== file.size || after.files[0].type !== 'file') throw Error('Pause checkpoint changed during read');
+  await Filesystem.writeFile({ directory, path: path(name), data: read.data });
+  const saved = await Filesystem.stat({ directory, path: path(name) });
+  if (saved.size !== file.size) throw Error('Pause checkpoint copy size mismatch');
+  return { name: file.name, size: file.size };
+}
 const launchMarker = 'VIVIAN_A01_HARNESS_DIAG';
 console.info(`${launchMarker} module_entered`);
 async function init() {
@@ -66,7 +81,7 @@ async function init() {
   if (!ready) throw Error(`Recorder did not become idle: ${JSON.stringify(lastReadinessError)}`);
   // Discard stale requests left by previous app instance on hot reinstall.
   for (const pending of (await Filesystem.readdir({ directory, path: folder })).files) {
-    if (pending.name === 'start.request' || pending.name === 'stop.request' || pending.name === 'cancel.request') {
+    if (pending.name === 'start.request' || pending.name === 'stop.request' || pending.name === 'cancel.request' || pending.name === 'pause.request' || pending.name === 'resume.request') {
       await Filesystem.deleteFile({ directory, path: path(pending.name) });
     }
   }
@@ -82,6 +97,7 @@ async function init() {
   const stopMark = (phase: string) => { stopPhase = phase; console.info(`${launchMarker} ${phase}`); };
   let lastPollAt = 0;
   let lastStartAt: number | undefined;
+  let pausedAt: number | undefined;
   for (;;) {
     if (writeError) throw writeError;
     const files = (await Filesystem.readdir({ directory, path: folder })).files.map(file => file.name);
@@ -90,7 +106,7 @@ async function init() {
       lastPollAt = now;
       await record('poll', { stopPending: files.includes('stop.request') });
     }
-    for (const command of ['start', 'stop', 'cancel'] as const) {
+    for (const command of ['start', 'stop', 'cancel', 'pause', 'resume'] as const) {
       const request = `${command}.request`;
       if (!files.includes(request)) continue;
       await Filesystem.deleteFile({ directory, path: path(request) });
@@ -101,7 +117,25 @@ async function init() {
           if ((await Recorder.getState()).state !== 'idle') throw Error('Recorder is not idle');
           await Recorder.start({ auto: false, options: { input: { quality: 'medium' } } });
           lastStartAt = performance.now();
+          pausedAt = undefined;
           await record('start_resolved', { state: await Recorder.getState(), options: await Recorder.getOptions() });
+        } else if (command === 'pause') {
+          if ((await Recorder.getState()).state !== 'recording') throw Error('Pause requires recording');
+          const result = await Recorder.pause();
+          const state = await Recorder.getState();
+          if (state.state !== 'paused') throw Error('Pause did not reach paused');
+          const snapshot = await savePausedWav('pause-first.wav');
+          pausedAt = performance.now();
+          await record('pause_resolved', { returnedVoid: result === undefined, state, snapshot });
+        } else if (command === 'resume') {
+          if (pausedAt === undefined || (await Recorder.getState()).state !== 'paused') throw Error('Resume without observed Pause');
+          const observedMs = performance.now() - pausedAt;
+          const snapshot = await savePausedWav('pause-second.wav');
+          if ((await Recorder.getState()).state !== 'paused') throw Error('Recorder left paused during snapshot');
+          await record('resume_before', { state: { state: 'paused' }, observedMs, snapshot });
+          const result = await Recorder.resume();
+          pausedAt = undefined;
+          await record('resume_resolved', { returnedVoid: result === undefined, state: await Recorder.getState(), options: await Recorder.getOptions() });
         } else if (command === 'cancel') {
           if (lastStartAt === undefined) throw Error('Cancel without observed Start');
           const state = await Recorder.getState();
@@ -117,6 +151,7 @@ async function init() {
           if (writeError) throw writeError;
           await record('cancel_observed', { observedMs: performance.now() - resolvedAt, state: observedState, cache: observedCache });
           lastStartAt = undefined;
+          pausedAt = undefined;
         } else {
           // Distinguish request ingestion from native Stop completion.
           stopMark('stop_evidence_begin');
@@ -133,6 +168,7 @@ async function init() {
           await dataWrites;
           stopMark('idle');
           if (evidenceError) throw evidenceError;
+          pausedAt = undefined;
         }
       } catch (error) { await record('command_error', { command, error: describe(error) }); }
     }

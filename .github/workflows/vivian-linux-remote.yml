@@ -142,7 +142,7 @@ jobs:
         run: python3 scripts/toolchain_validation_cleanup.py baseline android
       - name: Offline Remote Agent and case verifier regression
         run: |
-          (cd scripts && python3 -m unittest test_android_remote_session test_remote_case_selection test_remote_linux_session)
+          (cd scripts && python3 -m unittest test_android_remote_session test_remote_case_selection test_remote_linux_session test_evidence_archive_budget)
           node --experimental-strip-types --test scripts/test_a01_event_reads.mjs test/product-tests/a02.test.mjs
       - name: Interactive retained Linux development
         id: agent
@@ -150,6 +150,8 @@ jobs:
           GH_TOKEN: ${{ secrets.REMOTE_MAILBOX_TOKEN }}
           VIVIAN_REMOTE_LINUX: '1'
           VIVIAN_REMOTE_BOOTSTRAP_CASE: A-02
+          VIVIAN_EVIDENCE_MAX_FILE_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_FILE_BYTES || '64000000' }}
+          VIVIAN_EVIDENCE_MAX_TOTAL_BYTES: ${{ vars.VIVIAN_EVIDENCE_MAX_TOTAL_BYTES || '128000000' }}
         run: python3 scripts/android_remote_session.py
       - name: Release retained device and verify resources
         if: ${{ always() && (steps.agent.outcome == 'success' || steps.agent.outcome == 'failure') }}

@@ -458,9 +458,26 @@ def run_log_evidence(path, tail_limit=48000):
             "run_log_tail_truncated": size > tail_limit, "retained": retained}
 
 
-EVIDENCE_CHUNK_BYTES = 240000
-EVIDENCE_MAX_FILE_BYTES = 16_000_000
-EVIDENCE_MAX_TOTAL_BYTES = 20_000_000
+# Raw chunks stay below the Contents API's small-file readback boundary.
+EVIDENCE_CHUNK_BYTES = 750_000
+# Defaults are resource budgets, not protocol limits. Only the trusted Runner
+# environment can override them; no case declaration or Mailbox command can.
+EVIDENCE_MAX_FILE_BYTES = 64_000_000
+EVIDENCE_MAX_TOTAL_BYTES = 128_000_000
+
+
+def evidence_budget():
+    def positive(name, default):
+        raw = os.environ.get(name, str(default))
+        if not re.fullmatch(r"[1-9][0-9]*", raw):
+            raise ValueError(f"Invalid evidence budget: {name}")
+        return int(raw)
+    file_bytes = positive("VIVIAN_EVIDENCE_MAX_FILE_BYTES", EVIDENCE_MAX_FILE_BYTES)
+    total_bytes = positive("VIVIAN_EVIDENCE_MAX_TOTAL_BYTES", EVIDENCE_MAX_TOTAL_BYTES)
+    if total_bytes < file_bytes:
+        raise ValueError("Invalid evidence budget: total must cover single-file budget")
+    return {"max_file_bytes": file_bytes, "max_total_bytes": total_bytes,
+            "chunk_bytes": EVIDENCE_CHUNK_BYTES}
 
 
 def evidence_files(report_base, report_dir):
@@ -506,7 +523,7 @@ def case_evidence_files(base, report, case_id):
         obj = json.loads(declaration.read_text())
         names = obj.get("required") if isinstance(obj, dict) else None
         if (not isinstance(obj, dict) or obj.get("schema") != 1 or obj.get("case") != case_id
-                or obj.get("status") not in ("PASS", "PASS_WITH_WARNING")
+                or obj.get("status") not in ("PASS", "PASS_WITH_WARNING", "FAIL", "INCOMPLETE")
                 or not isinstance(names, list) or not 1 <= len(names) <= 31
                 or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", n)
                            and n not in {"run.log", "manifest.json", "evidence.json"} for n in names)
@@ -543,10 +560,14 @@ def archive_a01_evidence(report_base, previous_dirs, *, case_id="A-01"):
         selected, required, declared_status = case_evidence_files(base, base / report_name, case_id)
     present = [(name, path, path.stat().st_size) for name, path in selected if path.is_file()]
     total = sum(size for _, _, size in present)
-    if total > EVIDENCE_MAX_TOTAL_BYTES or any(size > EVIDENCE_MAX_FILE_BYTES for _, _, size in present):
-        raise ValueError("A-01 evidence exceeds private archive safety limit")
+    budget = evidence_budget()
+    if total > budget["max_total_bytes"] or any(size > budget["max_file_bytes"] for _, _, size in present):
+        raise ValueError(f"{case_id} evidence exceeds configured private archive safety limit: "
+                         f"total={total}, largest={max((size for _, _, size in present), default=0)}, "
+                         f"budget={budget}")
     manifest = {"schema": 1, "run": RUN, "attempt": ATTEMPT,
-                "report_dir": report_name, "files": [], "complete": False}
+                "report_dir": report_name, "files": [], "complete": False,
+                "archive_budget": budget}
     if case_id != "A-01":
         manifest.update(case=case_id, declared_status=declared_status)
     prefix = f".remote-session/evidence/{report_name}"
@@ -556,7 +577,9 @@ def archive_a01_evidence(report_base, previous_dirs, *, case_id="A-01"):
         size = 0
         with path.open("rb") as stream:
             index = 0
-            while chunk := stream.read(EVIDENCE_CHUNK_BYTES):
+            while chunk := stream.read(budget["chunk_bytes"]):
+                if size + len(chunk) > expected_size:
+                    raise RuntimeError(f"Evidence file grew during archive: {name}")
                 hasher.update(chunk)
                 size += len(chunk)
                 chunk_name = f"{prefix}/{name}.part-{index:04d}"
@@ -579,6 +602,7 @@ def archive_a01_evidence(report_base, previous_dirs, *, case_id="A-01"):
     return {**({"case": case_id, "declared_status": declared_status} if case_id != "A-01" else {}),
             "archive_manifest": f"{prefix}/manifest.json",
             "archive_complete": manifest["complete"],
+            "archive_budget": budget,
             "archive_files": [{k: v for k, v in item.items() if k != "parts"}
                               for item in manifest["files"]]}
 
@@ -601,6 +625,8 @@ def verify_archive_readback(result):
         raise ValueError("Private manifest metadata mismatch")
     if case_id != "A-01" and (manifest.get("case") != case_id or manifest.get("declared_status") != result.get("declared_status")):
         raise ValueError("Private case manifest mismatch")
+    if "archive_budget" in result and manifest.get("archive_budget") != result["archive_budget"]:
+        raise ValueError("Private archive budget mismatch")
     expected = result["archive_files"]
     files = manifest.get("files")
     if not isinstance(files, list) or len(files) != len(expected):

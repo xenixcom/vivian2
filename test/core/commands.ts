@@ -166,6 +166,11 @@ export function resolve(action: string, {host, platform, emulator, id, AVD, APP,
   // Vivian integration: override only product-target actions; original fixture matrix remains intact.
   if (process.env.VIVIAN_TEST_TARGET === '1' && APP === 'io.labx.vivian' && (platform === 'android' || platform === 'ios')) {
     const android = platform === 'android';
+    // A03 uses only fixed, case-owned stimuli via the existing playback route.
+    if (action === 'test.audio.before') {
+      const playback = resolve('audio.play', {host, platform, emulator, id, AVD, APP, gradle, appdata, volumeIndex, audioSink});
+      return {...playback, argv:[...playback.argv.slice(0,-1), `reports/${platform}/a03-stimulus-before.wav`]};
+    }
     const request = (name:string) => android
       ? ['adb','-s',id,'shell','run-as',APP,'touch',`files/vivian-test/${name}.request`]
       : ['touch',`${appdata}/Documents/vivian-test/${name}.request`];
@@ -179,11 +184,15 @@ export function resolve(action: string, {host, platform, emulator, id, AVD, APP,
         : ['xcrun','simctl','install',id,`${PWD}/../ios/build/Build/Products/Debug-iphonesimulator/App.app`],
       'test.start': request('start'),
       'test.cancel': request('cancel'),
+      'test.pause': request('pause'),
+      'test.resume': request('resume'),
       'audio.stop': request('stop'),
       'fixture.events': evidence('events.txt'),
       'fixture.wav': evidence('capture.wav'),
+      'fixture.pauseFirst': evidence('pause-first.wav'),
+      'fixture.pauseSecond': evidence('pause-second.wav'),
     };
-    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout((action==='test.start'||action==='test.cancel')?'audio.stop':action,platform)};
+    if (Object.hasOwn(overrides, action)) return {argv:overrides[action], seconds:commandTimeout(['test.start','test.cancel','test.pause','test.resume'].includes(action)?'audio.stop':['fixture.pauseFirst','fixture.pauseSecond'].includes(action)?'fixture.wav':action,platform)};
   }
 
   const entry = Object.hasOwn(commands, action) ? commands[action][platform] : undefined;

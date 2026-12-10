@@ -27,8 +27,8 @@ let cleaning = false;
 let install_pid: ChildProcess | undefined;
 let emulator_pid: ChildProcess | undefined;
 let logFd: number | undefined;
-export const log = (s: string | Buffer) => fs.writeSync(logFd ?? 1, s);
-export const say = (s: string) => { if(/^\[(?:PASS\+WARNING|NOT_TESTED)\]/.test(s))testWarning=true;log(s + '\n'); if (logFd !== undefined) fs.writeSync(1, s + '\n'); };
+export const log = (s: string | Buffer) => logFd === undefined ? process.stdout.write(s) : fs.writeSync(logFd, s);
+export const say = (s: string) => { if(/^\[(?:PASS\+WARNING|NOT_TESTED)\]/.test(s))testWarning=true;log(s + '\n'); if (logFd !== undefined) process.stdout.write(s + '\n'); };
 export const pass = (s: string) => say(`[PASS] ${s}`);
 export const fail = (s: string): never => { say(`[FAIL] ${s}`); throw new Exit(1); };
 export function checkSignal() { if (interrupted && !cleaning) throw new Exit(interrupted); }
@@ -41,7 +41,7 @@ function executable(p: string) { try { fs.accessSync(p, fs.constants.X_OK); retu
 function which(p: string): string | undefined { p=tool(p); if (p.includes('/')) return executable(p) ? p : undefined; return (process.env.PATH || '').split(delimiter).map(d => join(d || '.', p)).find(executable); }
 const seconds = () => Math.floor(process.uptime());
 const quote = (s: string) => s === '' ? "''" : s.replace(/[^a-zA-Z0-9_@%+=:,./-]/g, c => '\\' + c);
-const trace = (argv: string[]) => { const line='+ '+argv.map(quote).join(' ')+' \n'; if(logFd!==undefined)log(line);if(options?.verbose)fs.writeSync(1,line); };
+const trace = (argv: string[]) => { const line='+ '+argv.map(quote).join(' ')+' \n'; if(logFd!==undefined)log(line);if(options?.verbose)process.stdout.write(line); };
 type Result = { code: number; out: Buffer; err?: Buffer };
 function launch(argv: string[], timeout: number, capture = false, quiet = false, output?: number, tracked = true, binary = false, delegate = false) {
   argv=[tool(argv[0]),...argv.slice(1)];
@@ -55,14 +55,19 @@ function launch(argv: string[], timeout: number, capture = false, quiet = false,
     if(capture)chunks.push(b);
     const data=binary?Buffer.from(`[STDOUT BASE64] ${b.toString('base64')}\n`):b;
     if(record)log(data);
-    if(options?.verbose || !record&&!capture)fs.writeSync(1,data);
+    if(options?.verbose || !record&&!capture){
+      if(!process.stdout.write(data)){
+        child.stdout!.pause();
+        process.stdout.once('drain',()=>child.stdout!.resume());
+      }
+    }
   });
-  child.stderr?.on('data',(b:Buffer)=>{if(capture)errors.push(b);if(record)log(b);if(options?.verbose||!record&&!quiet)fs.writeSync(2,b);});
+  child.stderr?.on('data',(b:Buffer)=>{if(capture)errors.push(b);if(record)log(b);if(options?.verbose||!record&&!quiet){if(!process.stderr.write(b)){child.stderr!.pause();process.stderr.once('drain',()=>child.stderr!.resume());}}});
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (timeout) timer = setTimeout(() => child.kill('SIGALRM'), timeout * 1000);
   const done = new Promise<Result>(resolve => {
     let errorCode = 0;
-    child.on('error', e => { errorCode = (e as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126; if(record||!quiet)log(`${e.message}\n`);if(record&&options?.verbose)fs.writeSync(2,`${e.message}\n`); });
+    child.on('error', e => { errorCode = (e as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 126; if(record||!quiet)log(`${e.message}\n`);if(record&&options?.verbose)process.stderr.write(`${e.message}\n`); });
     child.on('close', (code, signal) => { if (timer) clearTimeout(timer); if (active === child) active = undefined; resolve({code: errorCode || (code ?? signalCode(signal)), out: Buffer.concat(chunks),err:Buffer.concat(errors)}); });
   });
   return {child, done};
@@ -75,7 +80,7 @@ const ctx: Context = {host:process.platform,platform, APP: process.env.VIVIAN_TE
 const route = (kind:string) => kind==='input'?config.audio.inputDevice:config.audio.outputDevice;
 const action = (name: string) => resolve(name,ctx);
 export async function run(name: string) { const a = action(name); await cmd(a.seconds, a.argv); }
-export async function read_action(name: string, quiet = false) { const a = action(name); return limit(a.seconds, a.argv, true, quiet,undefined,name==='fixture.wav'); }
+export async function read_action(name: string, quiet = false) { const a = action(name); return limit(a.seconds, a.argv, true, quiet,undefined,['fixture.wav','fixture.pauseFirst','fixture.pauseSecond'].includes(name)); }
 async function host_load() { const r = await limit(config.timeouts.hostLoad, ['ps','-A','-o','%cpu=,comm='], true); let s=0,n=0; for (const line of text(r).split('\n')) { const fields=line.trim().split(/\s+/); if (/CoreSimulator|launchd_sim|installd|SpringBoard|simulatord/.test(fields[1] || '')) {s+=Number(fields[0]);n++;} } return `simulatorHostCPU=${s.toFixed(0)}% processes=${n}`; }
 async function ios_install_ready() { const start=seconds(); let good=0; while(seconds()-start<config.timeouts.iosAppServiceReady) { const t=seconds(); const r=await read_action('platform.appservice',true); log(`[READY] listapps exit=${r.code} latency=${seconds()-t}s ${await host_load()}\n`); good=r.code===0 && seconds()-t<=config.timeouts.iosAppServiceLatency ? good+1 : 0; if(good>=config.polling.iosAppService.consecutiveSuccesses)return; await sleep(config.polling.iosAppService.intervalMs); } fail('iOS app service never became consistently responsive (see run.log)'); }
 async function ios_install() { const a=action('app.install'); const start=seconds(); const p=launch(a.argv,a.seconds,false,false,undefined,false); install_pid=p.child; let finished=false; p.done.then(()=>{finished=true;}); while(!finished) { await sleep(config.polling.iosInstall.intervalMs); checkSignal(); if(finished)break; if((seconds()-start)%config.polling.iosInstall.logIntervalSeconds===0)log(`[INSTALL] elapsed=${seconds()-start}s ${await host_load()}\n`); if(seconds()-start>a.seconds+config.timeouts.iosInstallGrace){p.child.kill();break;} } const r=await p.done; install_pid=undefined; if(r.code){say(`[FAIL] install exit=${r.code}`);throw new Exit(r.code);} }
@@ -524,7 +529,7 @@ function startEmulatorLog(path:string|undefined,reuse:boolean){
   // Retained emulator stdout/stderr must remain connected to a file, not to a dead Node process.
   let offset=reuse?fs.statSync(path).size:0;
   if(path!=='reports/android/emulator.log')fs.writeFileSync('reports/android/emulator.log','');
-  drainEmulatorLog=()=>{try{const end=fs.statSync(path).size;if(end<=offset)return;const fd=fs.openSync(path,'r');try{while(offset<end){const b=Buffer.alloc(Math.min(65536,end-offset));const n=fs.readSync(fd,b,0,b.length,offset);if(!n)break;offset+=n;const bytes=b.subarray(0,n);log(bytes);if(path!=='reports/android/emulator.log')fs.appendFileSync('reports/android/emulator.log',bytes);if(options.verbose)fs.writeSync(1,bytes);}}finally{fs.closeSync(fd);}}catch(e){log(`[EMULATOR LOG] ${String(e)}\n`);}};
+  drainEmulatorLog=()=>{try{const end=fs.statSync(path).size;if(end<=offset)return;const fd=fs.openSync(path,'r');try{while(offset<end){const b=Buffer.alloc(Math.min(65536,end-offset));const n=fs.readSync(fd,b,0,b.length,offset);if(!n)break;offset+=n;const bytes=b.subarray(0,n);log(bytes);if(path!=='reports/android/emulator.log')fs.appendFileSync('reports/android/emulator.log',bytes);if(options.verbose)process.stdout.write(bytes);}}finally{fs.closeSync(fd);}}catch(e){log(`[EMULATOR LOG] ${String(e)}\n`);}};
   emulatorLogTimer=setInterval(drainEmulatorLog,config.polling.emulatorLogIntervalMs);emulatorLogTimer.unref();
 }
 function stopEmulatorLog(){if(emulatorLogTimer)clearInterval(emulatorLogTimer);drainEmulatorLog?.();drainEmulatorLog=undefined;}
