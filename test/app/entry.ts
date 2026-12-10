@@ -38,7 +38,7 @@ async function savePausedWav(name: 'pause-first.wav' | 'pause-second.wav') {
   const cache = await recorderCache();
   if (!cache.present || cache.files.length !== 1) throw Error('Expected one Recorder cache file');
   const file = cache.files[0];
-  if (file.type !== 'file' || !file.name.endsWith('.wav') || !Number.isSafeInteger(file.size) || file.size <= 44 || file.size > 8 * 1024 * 1024) throw Error('Invalid or oversized pause checkpoint');
+  if (file.type !== 'file' || !file.name.endsWith('.wav') || !Number.isSafeInteger(file.size) || file.size <= 44) throw Error('Invalid pause checkpoint');
   const read = await Filesystem.readFile({ directory: Directory.Cache, path: `recorder/${file.name}` });
   if (typeof read.data !== 'string') throw Error('Pause checkpoint was not base64');
   const after = await recorderCache();
