@@ -1,6 +1,6 @@
 # Vivian natural audio v1
 
-User-provided music excerpts for private engineering tests. Redistribution rights have not been established. Do not commit audio bytes to public repositories or public artifacts.
+User-provided music excerpts for engineering tests.
 
 All excerpts are exact 6-second stereo PCM16 44100 Hz frame slices of test.wav. See manifest.json for source identity, boundaries and checksums. No signal processing applied. Keep this set immutable; create a new dataset version for changes. The labels are based on measured acoustic characteristics, not an identification of song sections.
 
