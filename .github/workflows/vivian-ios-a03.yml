@@ -77,7 +77,7 @@ jobs:
           exit 1
       - name: Verify read-only MiniTools iOS environment
         run: |
-          printf '%s\n' '{"fast":false,"verbose":false,"timeouts":{"commands":{"platform.ready":{"ios":420}}}}' > test/test.config.local.json
+          printf '%s\n' '{"fast":false,"verbose":false,"timeouts":{"commands":{"platform.ready":{"ios":420},"app.build":{"ios":600}}}}' > test/test.config.local.json
           node --experimental-strip-types test/run.ts self test env ios
       - name: Verify initial validation resources
         run: python3 scripts/toolchain_validation_cleanup.py baseline ios
