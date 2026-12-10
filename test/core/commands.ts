@@ -182,6 +182,7 @@ export function resolve(action: string, {host, platform, emulator, id, AVD, APP,
       'app.install': android
         ? ['adb','-s',id,'install','-r','../android/app/build/outputs/apk/debug/app-debug.apk']
         : ['xcrun','simctl','install',id,`${PWD}/../ios/build/Build/Products/Debug-iphonesimulator/App.app`],
+      ...(android?{'fixture.clear':['adb','-s',id,'shell','run-as',APP,'rm','-rf','files/vivian-test']}:{}),
       'test.start': request('start'),
       'test.cancel': request('cancel'),
       'test.pause': request('pause'),

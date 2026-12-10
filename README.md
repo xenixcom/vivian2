@@ -1,6 +1,6 @@
 # Vivian Recorder
 
-Vivian App 專用 Android／iOS Capacitor Local Plugin。產品契約與驗收條件以 `docs/` 中的 V1.5 規格書和驗收包為準。
+Vivian App 專用 Android／iOS Capacitor Local Plugin。產品契約與驗收條件以專案私人知識倉庫保存的 V1.5 正式規格書和驗收包為準。
 
 ## 安裝與建置
 
@@ -61,7 +61,7 @@ Recorder 在私有 Cache 的 `recorder/` 建立暫存 WAV。正常或可封檔�
 
 ## 檢查與驗收
 
-`docs/Vivian_Recorder_V1_5_驗收測資與62項測試矩陣.zip` 包含矩陣、固定 WAV、產生器與 SHA-256。逐項驗收須依規格保留裝置／OS、命令、結果、事件與音訊等證據；沒有證據的項目保持 `NOT_TESTED`。真實系統音訊中斷須有獨立系統證據，不能以模擬命令成功代替。
+私人專案知識倉庫保存的 V1.5 驗收包包含矩陣、固定 WAV、產生器與 SHA-256。逐項驗收須依規格保留裝置／OS、命令、結果、事件與音訊等證據；沒有證據的項目保持 `NOT_TESTED`。真實系統音訊中斷須有獨立系統證據，不能以模擬命令成功代替。
 
 Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Command Matrix 與 Linux Android Session 擴充；這不是正式的 MiniTools v1.8 發行版。現行操作及驗證指南見 [Vivian Toolchain](test/VIVIAN-TOOLCHAIN.md)，原始框架說明見 [test/README.md](test/README.md)。
 
@@ -78,7 +78,7 @@ Vivian Toolchain 源自 MiniTools v1.7.2，並包含 Vivian 專案的 Host Comma
 
 只有 `vite build --mode test` 注入 `test/app/entry.ts`；正常及 debug 建置不注入測試入口。切回正常版時須重新建置並同步 Capacitor Web Assets，不可直接發行上一輪測試版的 Native Build。MiniTools Core 只在 Host 端執行，不打包進 WebView。
 
-Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 測試初始化會清除 Vivian App 資料。A-01 已有 Android 與 iOS 模擬器驗證紀錄；目前 Linux Android `--fast` 已有兩次獨立 CLI Session 的成功實驗，音訊判定為 PASS_WITH_WARNING。各環境及版本仍須獨立驗證，不能視為全部 62 項驗收通過。
+Vivian 測試入口使用 `./run test`，僅在測試專用模擬器上使用。Android 非 fast 測試初始化會清除 Vivian App 資料；fast 模式保留產品資料，只重置測試介面的暫存證據。A-01 已有 Android 與 iOS 模擬器驗證紀錄；目前 Linux Android `--fast` 已有兩次獨立 CLI Session 的成功實驗，音訊判定為 PASS_WITH_WARNING。各環境及版本仍須獨立驗證，不能視為全部 62 項驗收通過。
 
 ### Apple Silicon Mac 本機開發與測試
 

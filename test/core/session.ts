@@ -332,7 +332,12 @@ export async function prepareSession(){
     await run('platform.hostmic');await sleep(config.polling.androidHostMicSettleMs);pass(`Android ready: ${ctx.id}`);ctx.gradle=options.gradle;
     if(!which(ctx.gradle))for(const candidate of ['../android/gradlew']){if(executable(candidate)){ctx.gradle=candidate;break;}}
     if(!which(ctx.gradle))fail('Set MINITOOLS_GRADLE=/path/to/gradlew');
-    await run('app.build');await run('app.install');await run('app.clear');await run('permission.grant');
+    await run('app.build');await run('app.install');
+    if(options.fast&&process.env.VIVIAN_TEST_TARGET==='1'){
+      // Keep product data during incremental development; reset only the test harness.
+      await run('fault.stop');await run('fixture.clear');
+    }else await run('app.clear');
+    await run('permission.grant');
   }else{
     if(!which('xcrun'))fail('Xcode command-line tools missing');
     const IOS=options.ios;

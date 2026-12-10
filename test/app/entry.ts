@@ -113,14 +113,11 @@ async function init() {
       await record('command', command);
       try {
         if (command === 'start') {
-          if ((await Recorder.checkPermissions()).microphone !== 'granted') throw Error('Microphone permission not granted');
-          if ((await Recorder.getState()).state !== 'idle') throw Error('Recorder is not idle');
           await Recorder.start({ auto: false, options: { input: { quality: 'medium' } } });
           lastStartAt = performance.now();
           pausedAt = undefined;
           await record('start_resolved', { state: await Recorder.getState(), options: await Recorder.getOptions() });
         } else if (command === 'pause') {
-          if ((await Recorder.getState()).state !== 'recording') throw Error('Pause requires recording');
           const result = await Recorder.pause();
           const state = await Recorder.getState();
           if (state.state !== 'paused') throw Error('Pause did not reach paused');
@@ -128,19 +125,24 @@ async function init() {
           pausedAt = performance.now();
           await record('pause_resolved', { returnedVoid: result === undefined, state, snapshot });
         } else if (command === 'resume') {
-          if (pausedAt === undefined || (await Recorder.getState()).state !== 'paused') throw Error('Resume without observed Pause');
-          const observedMs = performance.now() - pausedAt;
-          const snapshot = await savePausedWav('pause-second.wav');
-          if ((await Recorder.getState()).state !== 'paused') throw Error('Recorder left paused during snapshot');
-          await record('resume_before', { state: { state: 'paused' }, observedMs, snapshot });
+          // Collect case evidence when available, but always forward the requested operation.
+          const observedMs = pausedAt === undefined ? undefined : performance.now() - pausedAt;
+          try {
+            const state = await Recorder.getState();
+            if (state.state === 'paused' && pausedAt !== undefined) {
+              const snapshot = await savePausedWav('pause-second.wav');
+              await record('resume_before', { state: await Recorder.getState(), observedMs, snapshot });
+            }
+          } catch (error) { await record('evidence_error', describe(error)); }
           const result = await Recorder.resume();
           pausedAt = undefined;
           await record('resume_resolved', { returnedVoid: result === undefined, state: await Recorder.getState(), options: await Recorder.getOptions() });
         } else if (command === 'cancel') {
-          if (lastStartAt === undefined) throw Error('Cancel without observed Start');
-          const state = await Recorder.getState();
-          const cache = await recorderCache();
-          await record('cancel_before', { state, cache, recordingMs: performance.now() - lastStartAt });
+          try {
+            const state = await Recorder.getState();
+            const cache = await recorderCache();
+            await record('cancel_before', { state, cache, recordingMs: lastStartAt === undefined ? undefined : performance.now() - lastStartAt });
+          } catch (error) { await record('evidence_error', describe(error)); }
           const result = await Recorder.cancel();
           const resolvedAt = performance.now();
           await record('cancel_resolved', { returnedVoid: result === undefined, state: await Recorder.getState(), cache: await recorderCache() });
