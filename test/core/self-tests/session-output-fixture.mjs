@@ -25,6 +25,11 @@ if(process.argv[2]==='--child'){
     }
     const rejected=await session.limit(10,[process.execPath,'-e','process.stdout.write("failure-payload");process.exitCode=7'],true,false,undefined,true);
     assert.equal(rejected.code,7);assert.equal(rejected.out.toString(),'failure-payload');assert.throws(()=>session.requireOK(rejected),e=>e.code===7);
+    process.env.VIVIAN_TEST_TARGET='1';
+    session.say('[NOT_TESTED] optional environment observation');
+    session.markTestsStarted();
+    session.say('[NOT_TESTED] A-03: missing product evidence');
+    assert.equal(await session.cleanup(0),1);
     session.say('SESSION_OUTPUT_FIXTURE_PASS');
   }finally{session.closeSessionLog();}
 }else{
@@ -47,6 +52,10 @@ if(process.argv[2]==='--child'){
       const expected=Buffer.concat([...sizes.map(payload),Buffer.from('failure-payload')]);
       const log=readFileSync(join(dir,'reports/android/run.log'),'utf8');
       assert.deepEqual(Buffer.concat(decode(log)),expected);
+      assert.match(log,/\[DIAGNOSTIC\] NOT_TESTED: optional environment observation/);
+      assert.match(log,/\[TEST_RESULT\] platform=android status=NOT_TESTED exitCode=1/);
+      assert.match(log,/\[CLEANUP\] platform=android status=PASS/);
+      assert.match(log,/\[SESSION_RESULT\] platform=android status=NOT_TESTED exitCode=1/);
       assert.equal(log.split(diagnostic).length-1,3);
       if(verbose){assert.deepEqual(Buffer.concat(decode(stdout)),expected);assert.equal(stderr.split(diagnostic).length-1,3);}
       else{assert.equal(decode(stdout).length,0);assert(!stderr.includes(diagnostic));}
