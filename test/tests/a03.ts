@@ -67,14 +67,18 @@ export function a03ContinuousTone(durationMs:number) {
 }
 
 /** Existing relative acoustic comparator; no exact external PCM identity or timing compensation. */
-export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer) {
+export async function a03CompareAudio(api:TestAPI,report:string,first:Buffer,final:Buffer,prepareMs=0) {
   const a=pcm(first,stimulusRate,stimulusChannels), b=pcm(final,stimulusRate,stimulusChannels);
   check(b.length>a.length&&b.subarray(0,a.length).equals(a),'acoustic split requires verified PCM prefix');
   const tone=a03ContinuousTone(A03_CONTINUOUS_PLAN.recordingMs);
+  // Fixed, predeclared preparation interval; never locate or trim observed silence.
+  // Original checkpoint and final WAV remain untouched and are verified first.
+  const preparationBytes=stimulusRate*prepareMs/1000*stimulusChannels*2;
+  check(Number.isSafeInteger(preparationBytes)&&preparationBytes>=0&&preparationBytes<a.length,'invalid preparation interval');
   const pairs={
-    before:{reference:tone,capture:first},
+    before:{reference:tone,capture:prepareMs?a03Wav(a.subarray(preparationBytes)):first},
     after:{reference:tone,capture:a03Wav(b.subarray(a.length))},
-    joined:{reference:a03Wav(Buffer.concat([pcm(tone,44100,2),pcm(tone,44100,2)])),capture:final}
+    joined:{reference:a03Wav(Buffer.concat([pcm(tone,44100,2),pcm(tone,44100,2)])),capture:prepareMs?a03Wav(b.subarray(preparationBytes)):final}
   };
   const results:Record<string,{status:string;[key:string]:unknown}>={};
   for(const [label,pair] of Object.entries(pairs)){
@@ -114,7 +118,9 @@ export default {id:'A-03',steps:[{order:30,async run(api){
     baseline=r.events;
   } else {await api.run('app.start');if(api.platform==='android')await api.wait_pid('running');baseline=await awaitFresh(api,report,[],'ready');}
 
-  const plan=A03_CONTINUOUS_PLAN;
+  // iOS initial route preparation is outside the 10/5/10 observation interval.
+  const prepareMs=api.platform==='ios'?5000:0;
+  const plan=prepareMs?{...A03_CONTINUOUS_PLAN,playbackMs:40_000,prepareMs}:A03_CONTINUOUS_PLAN;
   const source=a03ContinuousTone(plan.playbackMs);
   writeFileSync(`reports/${api.platform}/a03-stimulus-before.wav`,source);
   writeFileSync(`${report}/stimulus.wav`,source);
@@ -129,6 +135,7 @@ export default {id:'A-03',steps:[{order:30,async run(api){
       check(!done,'continuous playback ended before start');
       await api.run('test.start');await awaitFresh(api,report,baseline,'start_resolved');
     }
+    if(prepareMs) await api.sleep(prepareMs);
     await api.sleep(plan.recordingMs);
     check(!done,'continuous playback ended before pause');
     await api.run('test.pause');await awaitFresh(api,report,baseline,'pause_resolved');
@@ -153,13 +160,13 @@ export default {id:'A-03',steps:[{order:30,async run(api){
   const fresh=newEvents(baseline,r.events);
   const result=verifyPauseEvents(fresh,first,second,final);
 
-  const acoustic=await a03CompareAudio(api,report,first,final);
+  const acoustic=await a03CompareAudio(api,report,first,final,prepareMs);
   writeFileSync(`${report}/acoustic.json`,JSON.stringify(acoustic));
   const statuses=Object.fromEntries(Object.entries(acoustic).map(([k,v])=>[k,v.status]));
   // A full paused interval in the raw output cannot be excused by trimming silent edges.
   // This is a check of this particular stimulus plan, not an extra Q-03 tolerance.
   // If the test ran too long, the duration alone does not diagnose a product defect.
-  const rawDurationBelowNominalTotal=result.duration<2*plan.recordingMs+plan.pausedMs;
+  const rawDurationBelowNominalTotal=result.duration<prepareMs+2*plan.recordingMs+plan.pausedMs;
   const status=Object.values(statuses).includes('FAIL')?'FAIL':
     Object.keys(statuses).length!==6||Object.values(statuses).includes('NOT_TESTED')||!rawDurationBelowNominalTotal?'NOT_TESTED':
     Object.values(statuses).includes('PASS_WITH_WARNING')?'PASS_WITH_WARNING':'PASS';

@@ -64,34 +64,6 @@ def collect(device, out):
         emit(out, "ownership", status="mismatch")
         return
     emit(out, "ownership", status="verified")
-    if os.environ.get("VIVIAN_IOS_A03_PCM_DIAGNOSTIC") == "1":
-        try:
-            container = Path(query(["simctl", "get_app_container", device, APP, "data"], 3).decode().strip()).resolve(strict=True)
-            root = (Path.home() / "Library/Developer/CoreSimulator/Devices" / device / "data/Containers/Data/Application").resolve(strict=True)
-            if container.parent != root or not UUID.fullmatch(container.name):
-                raise ValueError("unexpected app container")
-            folder = container / "Documents/vivian-test"
-            if folder.resolve(strict=True) != folder or not folder.is_dir():
-                raise ValueError("unexpected test directory")
-            raw, stable = snapshot(folder / "sdk-pcm-startup.jsonl")
-            if not stable or len(raw) > 4096 or not raw.endswith(b"\n"):
-                raise ValueError("invalid diagnostic size or stability")
-            rows = [json.loads(line) for line in raw.splitlines()]
-            fields = {"inputRate", "inputChannels", "observedFrames", "firstNonzeroFrame",
-                      "firstAbsAbove32Over32768Frame"}
-            if not 1 <= len(rows) <= 2 or any(
-                not isinstance(row, dict) or set(row) != fields or
-                any(type(value) is not int for value in row.values()) or
-                row["inputRate"] <= 0 or row["inputChannels"] not in (1, 2) or
-                row["observedFrames"] < 0 or any(
-                    not -1 <= row[key] < row["observedFrames"]
-                    for key in ("firstNonzeroFrame", "firstAbsAbove32Over32768Frame"))
-                for row in rows):
-                raise ValueError("invalid diagnostic counters")
-            emit(out, "sdk_pcm_startup", status="observed", records=rows)
-        except Exception as error:
-            emit(out, "sdk_pcm_startup", status="unavailable", reason=type(error).__name__)
-        return
     # Test verdict and normal capture.wav have already been produced (if available).
     # Do not promote an unfinalized cache snapshot to the official test evidence.
     try:

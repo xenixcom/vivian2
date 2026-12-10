@@ -1,4 +1,4 @@
-name: Vivian iOS A-03 Acceptance
+name: Vivian iOS A-03 Development (temporary)
 on:
   push:
     branches: [validation/recorder-ios-a03]
@@ -81,23 +81,34 @@ jobs:
           node --experimental-strip-types test/run.ts self test env ios
       - name: Verify initial validation resources
         run: python3 scripts/toolchain_validation_cleanup.py baseline ios
-      - name: Execute A-03 on iOS
+      - name: Execute A-03 twice on one retained iOS simulator
         id: a03
         run: |
-          python3 - "$GITHUB_WORKSPACE/scripts/ios_stop_evidence_xcrun.py" <<'PY'
-          import json, pathlib, sys
-          p = pathlib.Path("test/test.config.local.json")
-          config = json.loads(p.read_text())
-          config["tools"] = {"xcrun": sys.argv[1]}
-          p.write_text(json.dumps(config))
-          PY
-          set +e
-          VIVIAN_IOS_A03_PCM_DIAGNOSTIC=1 VIVIAN_IOS_STOP_EVIDENCE="$RUNNER_TEMP/ios-a03-pcm.jsonl" ./run test ios --test A-03 > "$RUNNER_TEMP/ios-a03-cli.log" 2>&1
-          rc=$?
-          set -e
-          echo "A03_CLI_EXIT=$rc" >> "$GITHUB_ENV"
-          echo "A-03 CLI exit: $rc"
-          exit "$rc"
+          set -euo pipefail
+          for round in 1 2; do
+            dest="$RUNNER_TEMP/ios-a03-round-$round"
+            mkdir -p "$dest"
+            set +e
+            ./run test ios --test A-03 --fast > "$dest/cli.log" 2>&1
+            rc=$?
+            set -e
+            printf '%s\n' "$rc" > "$dest/exit.txt"
+            if [ -d test/reports/ios ]; then
+              mv test/reports/ios "$dest/reports"
+            else
+              mkdir -p "$dest/reports"
+            fi
+            log="$dest/reports/run.log"
+            if [ ! -f "$log" ]; then cp "$dest/cli.log" "$log"; fi
+            echo "A-03 development round $round exit: $rc"
+            if [ "$round" = 1 ]; then
+              # Do not restart a missing simulator or repeat a pre-case failure.
+              if ! grep -q '^\[FAST\] retained ios ' "$log" || ! grep -Fxq '[CLEANUP] platform=ios status=PASS' "$log" || ! compgen -G "$dest/reports/a03-*/evidence.json" > /dev/null; then
+                echo 'Round 2 not started: no safely retained completed case'
+                break
+              fi
+            fi
+          done
       - name: Release toolkit simulator and verify resources
         if: ${{ always() && (steps.a03.outcome == 'success' || steps.a03.outcome == 'failure') }}
         run: |
@@ -117,32 +128,26 @@ jobs:
           agent.private()
           base = agent.gh(f"{agent.API}/git/ref/heads/main")["object"]["sha"]
           agent.gh(f"{agent.API}/git/refs", "POST", {"ref": f"refs/heads/{agent.BRANCH}", "sha": base})
-          root = Path("test/reports/ios")
-          root.mkdir(parents=True, exist_ok=True)
-          if not (root / "run.log").is_file():
-              shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "ios-a03-cli.log", root / "run.log")
-          reports = list(root.glob("a03-*"))
-          if not reports:
-              (root / "a03-precase").mkdir()
-          diagnostic = Path(os.environ["RUNNER_TEMP"]) / "ios-a03-pcm.jsonl"
-          if diagnostic.is_file() and diagnostic.stat().st_size <= 8192:
-              with (root / "run.log").open("ab") as stream:
-                  stream.write(b"\n[IOS_A03_PCM_DIAGNOSTIC]\n" + diagnostic.read_bytes())
-          r = agent.archive_a01_evidence(root, set(), case_id="A-03")
-          agent.verify_archive_readback(r)
-          lines = (root / "run.log").read_text(encoding="utf8").splitlines()
-          status = r.get("declared_status")
-          rc = int(os.environ["A03_CLI_EXIT"])
-          selected = [line for line in lines if line.startswith("[TEST_CASE] ") and line.endswith(" selected=true")]
-          required = [f"[TEST_RESULT] platform=ios status={status} exitCode=0",
-                      f"[SESSION_RESULT] platform=ios status={status} exitCode=0",
-                      "[CLEANUP] platform=ios status=PASS"]
-          r["test_exit"] = rc
-          r["case_verified"] = rc == 0 and status in ("PASS", "PASS_WITH_WARNING") and selected == ["[TEST_CASE] A-03 selected=true"] and all(lines.count(x) == 1 for x in required) and not any(x.startswith("[NOT_TESTED]") for x in lines)
-          agent.publish("result.json", r)
-          print("A-03 verdict:", status)
-          print("Private evidence complete:", r["archive_complete"])
-          print("Private evidence readback:", r["archive_readback_verified"])
-          print("A-03 result verified:", r["case_verified"])
-          sys.exit(0 if r["archive_complete"] and r["archive_readback_verified"] and r["case_verified"] else 1)
+          rounds = []
+          for n in (1, 2):
+              folder = Path(os.environ["RUNNER_TEMP"]) / f"ios-a03-round-{n}"
+              if not (folder / "exit.txt").is_file():
+                  break
+              root = folder / "reports"
+              if not list(root.glob("a03-*")):
+                  (root / f"a03-precase-{n}").mkdir()
+              r = agent.archive_a01_evidence(root, set(), case_id="A-03")
+              agent.verify_archive_readback(r)
+              lines = (root / "run.log").read_text(encoding="utf8").splitlines()
+              r["round"] = n
+              r["test_exit"] = int((folder / "exit.txt").read_text())
+              r["retained"] = [line for line in lines if line.startswith("[FAST] retained ios ")]
+              r["reused"] = [line for line in lines if line.startswith("[REUSE] reused ios ")]
+              r["cleanup_pass"] = "[CLEANUP] platform=ios status=PASS" in lines
+              agent.publish(f"result-{n}.json", r)
+              rounds.append(r)
+              print("Development round", n, "verdict:", r.get("declared_status"))
+          agent.publish("result.json", {"mode":"development","formal_acceptance":False,"rounds":rounds})
+          # Preserve every verdict; this temporary job is not formal acceptance.
+          sys.exit(0 if len(rounds)==2 and all(r["archive_complete"] and r["archive_readback_verified"] and r["cleanup_pass"] and r["test_exit"]==0 and r["declared_status"] in ("PASS","PASS_WITH_WARNING") for r in rounds) and len(rounds[0]["retained"])==1 and rounds[1]["reused"]==[rounds[0]["retained"][0].replace("[FAST] retained","[REUSE] reused")] else 1)
           PY
