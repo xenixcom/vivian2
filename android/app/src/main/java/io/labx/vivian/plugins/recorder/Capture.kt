@@ -10,8 +10,6 @@ import android.media.AudioRecord
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
-import android.os.Process
-import android.content.pm.ApplicationInfo
 import android.media.MediaRecorder
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AcousticEchoCanceler
@@ -328,25 +326,6 @@ class Capture(private val context: Context) {
         val thread = Thread(
             {
                 try {
-                    // Diagnostic A/B mode only for a debuggable app. Do not
-                    // silently force all production recordings to realtime
-                    // priority; record the OS-assigned before/after values.
-                    val pref=context.getSharedPreferences("vivian_audio_test",
-                        Context.MODE_PRIVATE)
-                    val mode=pref.getString("capturePriority","normal") ?: "normal"
-                    val debuggable=(context.applicationInfo.flags and
-                        ApplicationInfo.FLAG_DEBUGGABLE)!=0
-                    val tid=Process.myTid()
-                    val before=Process.getThreadPriority(tid)
-                    if(debuggable&&mode=="audio"){
-                        try { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
-                        catch (error: SecurityException) {
-                            Log.w(TAG,"capture_audio_priority_rejected",error)
-                        }
-                    }
-                    val after=Process.getThreadPriority(tid)
-                    Log.i(TAG,"capture_thread_priority mode=$mode " +
-                        "debuggable=$debuggable before=$before after=$after tid=$tid")
                     captureLoop(audio, encoding)
                 } catch (error: Exception) {
                     if (running.get()) {
