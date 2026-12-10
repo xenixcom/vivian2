@@ -17,7 +17,7 @@ export async function selfTest(mode:'all'|'core'|'env',o:Options,root:string,scr
   const reportDir=join(root,'reports','self-test'), reportPath=join(reportDir,`${startedAt.replace(/[:.]/g,'-')}-${randomUUID()}.json`);
   mkdirSync(reportDir,{recursive:true});
   const add=(r:Result)=>{results.push(r);console.log(`[SELF_TEST] [${r.stage}] ${r.status} ${r.name}${r.status==='FAIL'&&r.detail?' — '+r.detail:''}`);};
-  const checks=(stage:string):Check=>async(name,fn)=>{checkSignal();try{const detail=await fn();if(detail&&typeof detail==='object'&&'status' in detail&&detail.status==='NOT_TESTED')add({stage,name,status:'NOT_TESTED',detail:'detail' in detail?String(detail.detail):undefined});else add({stage,name,status:'PASS',...(typeof detail==='string'?{detail}:{})});}catch(e){add({stage,name,status:'FAIL',detail:e instanceof Error?e.message:String(e)});}checkSignal();};
+  const checks=(stage:string):Check=>async(name,fn)=>{checkSignal();console.log(`[SELF_TEST] [${stage}] START ${name}`);try{const detail=await fn();if(detail&&typeof detail==='object'&&'status' in detail&&detail.status==='NOT_TESTED')add({stage,name,status:'NOT_TESTED',detail:'detail' in detail?String(detail.detail):undefined});else add({stage,name,status:'PASS',...(typeof detail==='string'?{detail}:{})});}catch(e){add({stage,name,status:'FAIL',detail:e instanceof Error?e.message:String(e)});}checkSignal();};
   const flags=['--avd',o.avd,'--ios',o.ios,...(o.fast?['--fast']:[]),...(o.verbose?['--verbose']:[])];
   configure(o);registerSignals();
   try{
