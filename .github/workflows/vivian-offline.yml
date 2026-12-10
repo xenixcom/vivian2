@@ -1,20 +1,26 @@
-name: Vivian L03b Offline Integration Regression
-# Regression checkpoint: capture original fixture failure before cleanup.
+name: Vivian Offline Regression
 on:
-  push:
-    branches: [experiment/linux-host-audio]
-    paths: ['.github/workflows/vivian-linux-host-audio.yml']
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Offline checks (one host per run)
+        required: true
+        type: choice
+        default: linux
+        options:
+          - linux
+          - macos-core
+          - macos-env
 permissions:
   contents: read
 concurrency:
-  group: vivian-linux-host-audio
+  group: vivian-development
   cancel-in-progress: false
 jobs:
-  host-audio:
-    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/experiment/linux-host-audio' }}
+  linux:
+    if: ${{ inputs.suite == 'linux' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,6 +123,27 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_toolchain_selftest_evidence.py'
       - name: Controlled validation wiring offline checks
         run: python3 -m unittest discover -s scripts -p 'test_toolchain_validation_wiring.py'
+      - name: Install locked dependencies for test harness build
+        run: npm ci
+      - name: Compile test harness without emulator
+        run: npm run build -- --mode test
+      - name: Managed adapter syntax check
+        run: node --experimental-strip-types --check scripts/android_remote_managed.mts
+      - name: Prepare, cleanup and build adapter syntax checks
+        run: |
+          node --experimental-strip-types --check scripts/android_remote_prepare.mts
+          node --experimental-strip-types --check scripts/android_remote_cleanup.mts
+          node --check test/build-vivian.mjs
+          node --test scripts/test_build_reuse.mjs
+      - name: Python syntax check
+        run: python3 -m py_compile scripts/android_remote_session.py scripts/test_android_remote_session.py
+      - name: Offline unit tests
+        run: |
+          (cd scripts && python3 -m unittest test_android_remote_session test_remote_case_selection test_remote_linux_session test_evidence_archive_budget)
+      - name: A-01 event-read regression (no emulator)
+        run: node --experimental-strip-types --test scripts/test_a01_event_reads.mjs test/product-tests/a02.test.mjs
+      - name: Private evidence archival wiring regression (offline mocks)
+        run: python3 scripts/test_archive_android_a01_once.py
       - name: Prepare PulseAudio
         id: pulse
         run: |
@@ -137,3 +164,54 @@ jobs:
           else
             echo 'No running PulseAudio daemon to stop'
           fi
+
+  macos-core:
+    if: ${{ inputs.suite == 'macos-core' }}
+    name: Migrated /test self test core (no emulator)
+    # MiniTools uses macOS Swift/CoreAudio and Darwin session locking.
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test dependencies
+        run: npm ci --prefix test
+      - name: Run original MiniTools offline self test core
+        run: node --experimental-strip-types test/run.ts self test core
+      - name: Preserve self-test report (PASS or FAIL)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivian-migrated-minitools-self-test-core
+          path: test/reports/self-test/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  macos-env:
+    if: ${{ inputs.suite == 'macos-env' }}
+    name: Migrated /test read-only environment probes (iOS)
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test dependencies
+        run: npm ci --prefix test
+      - name: Read-only environment verification
+        run: node --experimental-strip-types test/run.ts self test env ios
+      - name: Preserve environment report (PASS or FAIL)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivian-migrated-minitools-self-test-env-ios
+          path: test/reports/self-test/*.json
+          if-no-files-found: warn
+          retention-days: 7

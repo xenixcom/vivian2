@@ -48,21 +48,19 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 
 ## Workflow 索引
 
-本開發分支目前有 11 個 workflow 檔案。以下是保留的入口，尚待整合成更少的通用入口；實際觸發條件以各 YAML 為準。已結束的 Linux 音訊、所有權及部署實驗 workflow 已移出現行 tree，歷史版本仍可查閱。
+本開發分支目前保留 7 個 workflow。離線回歸及 Android 遠端開發已合併成各一個手動入口；每次只選一種 host/suite，普通提交不觸發這兩類工作。
 
-| Workflow（.github/workflows/） | 分類 / 用途 |
+| Workflow（.github/workflows/） | 用途 |
 |---|---|
-| remote-agent-unit.yml | 遠端開發離線測試 |
-| vivian-a01-offline-regression.yml | A-01 離線回歸 |
-| vivian-linux-host-audio.yml | Linux 離線 Core / host audio 回歸 |
-| vivian-test-selfcheck.yml | macOS 離線 Core / 唯讀 env |
-| vivian-linux-remote.yml | Linux Android 持久化遠端開發 |
-| vivian-android-remote.yml | macOS Android 遠端開發 |
+| vivian-offline.yml | Linux 離線回歸、macOS Core 或 macOS 環境檢查 |
+| vivian-android-remote.yml | Linux / macOS Android 遠端開發（managed_audio 僅 macOS） |
 | vivian-linux-fast-regression.yml | Linux Self-Test / fast CLI 回歸 |
 | vivian-android-a01-once.yml | macOS Android Self-Test / A-01 |
 | vivian-ios-a01-recheck.yml | macOS iOS Self-Test / A-01 |
 | vivian-ios-a01.yml | 舊雙平台 A-01 入口，待整合 |
 | vivian-recorder-a02-linux.yml | Linux A-02 驗收入口，待整合 |
+
+手動入口需在 GitHub Actions 完成預設分支註冊後選擇實際開發分支。此候選尚未完成註冊及執行驗證。正式驗收入口仍按現有觸發條件運作，尚待整合。
 
 ## 封版前驗證
 
