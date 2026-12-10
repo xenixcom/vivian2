@@ -48,28 +48,21 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 
 ## Workflow 索引
 
-以下為本移植版現行 19 個 workflow 的用途分類，不代表所有入口已通過最終驗收，也不代表允許同時執行。除明示 dispatch 外，多數研究 workflow 由自身檔案 push 觸發。修改前必須核對 branch/path、public guard 與實際 runner 資源。不可透過修改多個 workflow 同時觸發真實驗收。
+本開發分支目前有 11 個 workflow 檔案。以下是保留的入口，尚待整合成更少的通用入口；實際觸發條件以各 YAML 為準。已結束的 Linux 音訊、所有權及部署實驗 workflow 已移出現行 tree，歷史版本仍可查閱。
 
 | Workflow（.github/workflows/） | 分類 / 用途 |
 |---|---|
-| vivian-linux-host-audio.yml | 正式離線 Core/host audio 回歸 |
-| vivian-a01-offline-regression.yml | A-01 離線回歸 |
-| vivian-test-selfcheck.yml | macOS 離線 Core / 唯讀 env，非完整 integration |
-| vivian-linux-fast-regression.yml | 真實兩次獨立 fast CLI / 同 boot 與資源驗證 |
-| vivian-ios-a01-recheck.yml | iOS A-01 回歸，待補完整 Self-Test 與診斷摘要接線 |
-| vivian-android-a01-once.yml | macOS Intel Android A-01，待補完整 Self-Test |
-| vivian-android-remote.yml | 遠端開發入口，非正式驗收 |
 | remote-agent-unit.yml | 遠端開發離線測試 |
-| vivian-ios-a01.yml | 歷史雙平台選擇 A-01 入口 |
-| vivian-linux-repeat-a01.yml | 同 boot repeated A-01 實驗 |
-| vivian-linux-owner-emulator.yml | emulator ownership binding |
-| vivian-linux-owner-live.yml | 真實 PulseAudio identity |
-| vivian-linux-owner-record.yml | ownership record 離線 |
-| vivian-linux-persistent-deploy.yml | persistent deployment |
-| vivian-linux-signal-control.yml | synthetic positive control |
-| vivian-linux-wav-analysis.yml | 私有 WAV 獨立分析 |
-| vivian-audio-feature-research.yml | controlled audio features |
-| vivian-natural-audio-research.yml | natural audio fixtures |
+| vivian-a01-offline-regression.yml | A-01 離線回歸 |
+| vivian-linux-host-audio.yml | Linux 離線 Core / host audio 回歸 |
+| vivian-test-selfcheck.yml | macOS 離線 Core / 唯讀 env |
+| vivian-linux-remote.yml | Linux Android 持久化遠端開發 |
+| vivian-android-remote.yml | macOS Android 遠端開發 |
+| vivian-linux-fast-regression.yml | Linux Self-Test / fast CLI 回歸 |
+| vivian-android-a01-once.yml | macOS Android Self-Test / A-01 |
+| vivian-ios-a01-recheck.yml | macOS iOS Self-Test / A-01 |
+| vivian-ios-a01.yml | 舊雙平台 A-01 入口，待整合 |
+| vivian-recorder-a02-linux.yml | Linux A-02 驗收入口，待整合 |
 
 ## 封版前驗證
 
