@@ -9,8 +9,7 @@ on:
         default: linux
         options:
           - linux
-          - macos-core
-          - macos-env
+          - macos
 permissions:
   contents: read
 concurrency:
@@ -165,12 +164,11 @@ jobs:
             echo 'No running PulseAudio daemon to stop'
           fi
 
-  macos-core:
-    if: ${{ inputs.suite == 'macos-core' }}
-    name: Migrated /test self test core (no emulator)
-    # MiniTools uses macOS Swift/CoreAudio and Darwin session locking.
+  macos:
+    if: ${{ inputs.suite == 'macos' }}
+    name: macOS offline core and iOS environment (no simulator)
     runs-on: macos-15
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -181,37 +179,18 @@ jobs:
       - name: Install isolated test dependencies
         run: npm ci --prefix test
       - name: Run original MiniTools offline self test core
+        id: core
+        timeout-minutes: 8
         run: node --experimental-strip-types test/run.ts self test core
-      - name: Preserve self-test report (PASS or FAIL)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: vivian-migrated-minitools-self-test-core
-          path: test/reports/self-test/*.json
-          if-no-files-found: warn
-          retention-days: 7
-
-  macos-env:
-    if: ${{ inputs.suite == 'macos-env' }}
-    name: Migrated /test read-only environment probes (iOS)
-    runs-on: macos-15
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Install isolated test dependencies
-        run: npm ci --prefix test
       - name: Read-only environment verification
+        if: ${{ !cancelled() && (steps.core.outcome == 'success' || steps.core.outcome == 'failure') }}
+        timeout-minutes: 8
         run: node --experimental-strip-types test/run.ts self test env ios
-      - name: Preserve environment report (PASS or FAIL)
+      - name: Preserve core and environment reports (PASS or FAIL)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: vivian-migrated-minitools-self-test-env-ios
+          name: vivian-macos-offline-reports
           path: test/reports/self-test/*.json
           if-no-files-found: warn
           retention-days: 7
