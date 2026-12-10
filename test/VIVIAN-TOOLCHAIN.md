@@ -54,7 +54,7 @@ core/source-identity.ts 是共用核心來源指紋清單。雖然路徑含 expe
 
 | Workflow（.github/workflows/） | 用途 |
 |---|---|
-| vivian-offline.yml | Linux 離線回歸、macOS Core 或 macOS 環境檢查 |
+| vivian-offline.yml | Linux 離線回歸，或單一 macOS Runner 依序執行 Core 與 iOS 環境檢查 |
 | vivian-android-remote.yml | Linux / macOS Android 遠端開發（managed_audio 僅 macOS） |
 | vivian-validation.yml | Linux Android、macOS Android、macOS iOS 正式產品案例或獨立 Self-Test；Linux retained 模式為既有兩次 fast CLI 回歸 |
 
